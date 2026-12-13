@@ -1,0 +1,71 @@
+name: Construire l'APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.50.3"
+          cache: true
+
+      - name: Télécharger la voix Siwis
+        run: |
+          curl -sSL -o siwis.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2
+          tar xjf siwis.tar.bz2
+          cp vits-piper-fr_FR-siwis-medium/fr_FR-siwis-medium.onnx assets/voix/siwis/
+          cp vits-piper-fr_FR-siwis-medium/tokens.txt assets/voix/siwis/
+          rm -rf siwis.tar.bz2 vits-piper-fr_FR-siwis-medium
+
+      - name: Clé de signature
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/app/moravox.jks
+            printf 'storeFile=moravox.jks\nstorePassword=%s\nkeyAlias=moravox\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/key.properties
+          else
+            echo "::warning::Pas de clé configurée : APK signé avec une clé de test."
+          fi
+
+      - name: Tests
+        run: flutter test
+
+      - name: Construire
+        run: flutter build apk --release --split-per-abi --build-number=${{ github.run_number }}
+
+      - name: Renommer
+        run: |
+          cd build/app/outputs/flutter-apk
+          mv app-arm64-v8a-release.apk MoraVox-${{ github.run_number }}.apk
+          mv app-armeabi-v7a-release.apk MoraVox-${{ github.run_number }}-ancien-telephone.apk
+          ls -la
+
+      - name: Publier la version
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.run_number }}
+          name: MoraVox test ${{ github.run_number }}
+          body: |
+            Télécharge **MoraVox-${{ github.run_number }}.apk** depuis ton téléphone et ouvre-le pour l'installer.
+            Le fichier « ancien-telephone » sert seulement aux téléphones de plus de 8 ans environ.
+          files: |
+            build/app/outputs/flutter-apk/MoraVox-${{ github.run_number }}.apk
+            build/app/outputs/flutter-apk/MoraVox-${{ github.run_number }}-ancien-telephone.apk
