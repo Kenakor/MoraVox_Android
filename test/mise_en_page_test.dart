@@ -63,4 +63,22 @@ void main() {
     expect(s.phrases, contains("1. Vue d'ensemble"));
     expect(s.phrases, contains('2. Le matériel'));
   });
+
+  test('table des matières : une entrée par ligne, sans points ni numéros', () {
+    final p = page([
+      ('Table des matières', 0),
+      ('Préface ........................................ 4', 0),
+      ('CHAPITRE I Combien il y a de sortes de principautés, et par', 0),
+      ('quels moyens on peut les acquérir................ 5', 0),
+      ('CHAPITRE II Des principautés héréditaires ........ 6', 0),
+    ]);
+    final s = structurer([p]);
+    final sommaire = [for (var i = 0; i < s.phrases.length; i++) if (s.roles[i] == Role.sommaire) s.phrases[i]];
+    expect(sommaire, [
+      'Table des matières',
+      'Préface',
+      'CHAPITRE I Combien il y a de sortes de principautés, et par quels moyens on peut les acquérir',
+      'CHAPITRE II Des principautés héréditaires',
+    ]);
+  });
 }

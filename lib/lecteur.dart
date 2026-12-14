@@ -179,6 +179,7 @@ class Lecteur extends ChangeNotifier {
         final i = _prochaine++;
         final c = contenu!;
         final l = livre!;
+        if (i < c.roles.length && c.roles[i] == 3) continue; // sommaire : pas lu
         PhraseAudio? audio;
         try {
           audio = await moteur.synthetiser(c.phrases[i],

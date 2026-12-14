@@ -32,7 +32,21 @@ class Role {
   static const normal = 0;
   static const finParagraphe = 1;
   static const titre = 2;
+  static const sommaire = 3; // table des matières : affichée, pas lue
 }
+
+/// Ligne de table des matières : points de conduite et/ou numéro de page
+/// en fin de ligne.
+final pointsDeConduite = RegExp(r'(\.\s?){4,}|…{2,}|_{4,}');
+final _entreeSommaire = RegExp(r'((\.\s?){3,}|…+|\t|\s{3,})\s*[0-9IVXLC]{1,4}\s*$');
+bool estLigneSommaire(String t) =>
+    pointsDeConduite.hasMatch(t) || _entreeSommaire.hasMatch(t);
+
+/// Texte affiché pour une entrée de sommaire : sans les points ni le numéro.
+String nettoyerEntreeSommaire(String t) => t
+    .replaceAll(RegExp(r'((\.\s?){3,}|…+|_{3,})\s*[0-9IVXLC]{0,4}'), ' ')
+    .replaceAll(RegExp(r'\s{2,}'), ' ')
+    .trim();
 
 class TexteStructure {
   final List<String> phrases;
@@ -57,7 +71,7 @@ List<Ligne> lignesDepuisCaracteres(String texte, List<List<double>> boites,
       hauteurs.sort();
       final taille = hauteurs.isEmpty
           ? (b - h)
-          : hauteurs[(hauteurs.length * 0.8).floor().clamp(0, hauteurs.length - 1)];
+          : hauteurs[hauteurs.length ~/ 2];
       lignes.add(Ligne(t, g, d, h, b, taille));
     }
     buf.clear();
@@ -95,7 +109,9 @@ List<Ligne> lignesDepuisCaracteres(String texte, List<List<double>> boites,
         b = max(b, bas);
         ligneBas = ligneBas == null ? bas : max(ligneBas!, bas);
         dernierG = r[0];
-        if (RegExp(r'[A-Za-zÀ-ÿ0-9]').hasMatch(c)) {
+        // Taille de police estimée sur les lettres hautes sans accent
+        // (capitales, b d f h k l t, chiffres) : hauteur stable.
+        if (RegExp(r'[A-Zbdfhklt0-9]').hasMatch(c)) {
           hauteurs.add(hc);
           hauteurs.sort();
         }
@@ -153,9 +169,10 @@ double _mediane(List<double> v) {
 
 class _Bloc {
   final bool titre;
+  final bool sommaire;
   final StringBuffer texte = StringBuffer();
   final int page;
-  _Bloc(this.titre, this.page);
+  _Bloc(this.titre, this.page, {this.sommaire = false});
 }
 
 /// Analyse le livre entier.
@@ -214,6 +231,31 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
   for (var ip = 0; ip < corps.length; ip++) {
     final lignes = corps[ip];
     if (lignes.isEmpty) continue;
+
+    // Page de table des matières : une entrée par ligne, sans lecture.
+    final nbSommaire = lignes.where((l) => estLigneSommaire(l.texte)).length;
+    if (nbSommaire >= 3 && nbSommaire >= lignes.length * 0.3) {
+      var entree = StringBuffer();
+      final pg = pages[ip];
+      for (final l in lignes) {
+        if (!estLigneSommaire(l.texte) && dansBande(l, pg)) continue;
+        if (RegExp(r'^(table des matières|table|sommaire|index)\s*:?$', caseSensitive: false)
+            .hasMatch(l.texte)) {
+          blocs.add(_Bloc(false, ip + 1, sommaire: true)..texte.write(l.texte));
+          continue;
+        }
+        if (entree.isNotEmpty) entree.write(' ');
+        entree.write(l.texte);
+        if (estLigneSommaire(l.texte) || l == lignes.last) {
+          final t = nettoyerEntreeSommaire(entree.toString());
+          if (t.isNotEmpty) {
+            blocs.add(_Bloc(false, ip + 1, sommaire: true)..texte.write(t));
+          }
+          entree = StringBuffer();
+        }
+      }
+      continue;
+    }
     final gauches = lignes.where((l) => l.texte.length > 15).map((l) => l.gauche).toList();
     final droites = lignes.where((l) => l.texte.length > 30).map((l) => l.droite).toList()..sort();
     // Marge gauche : la plus petite position des lignes de texte ; si la page
@@ -240,14 +282,35 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
       final sansPoint = !RegExp(r'[.,;:!?…]\s*$').hasMatch(l.texte) ||
           RegExp(r'^[IVXLC0-9]+\.?$').hasMatch(l.texte);
 
-      final estTitre = court &&
+      final centree = l.gauche > margeG + tailleCorps * 3 &&
+          ((l.gauche - margeG) - (margeD - l.droite)).abs() < tailleCorps * 3;
+      // Ligne qui continue la précédente (pas de ponctuation finale, écart
+      // normal) : jamais un titre.
+      final suite = prec != null &&
+          ecartAvant < interligne * 1.3 &&
+          !RegExp(r'[.!?…:;»"”)\]]\s*$').hasMatch(prec.texte) &&
+          !(blocs.isNotEmpty && blocs.last.titre && blocs.last.page == ip + 1);
+      // Sous-titre : juste après un titre, isolé du texte qui suit.
+      final sousTitre = prec != null &&
+          blocs.isNotEmpty &&
+          blocs.last.titre &&
+          blocs.last.page == ip + 1 &&
+          ecartAvant < interligne * 2.5 &&
+          ecartApres > interligne * 1.4 &&
+          sansPoint &&
+          l.texte.length < 160;
+      final estTitre = !suite && (sousTitre || (centree &&
+              sansPoint &&
+              l.texte.length < 120 &&
+              !l.texte.startsWith(RegExp(r'[—–-]'))) ||
+          court &&
           !l.texte.startsWith(RegExp(r'[—–-]')) &&
           (l.taille > tailleCorps * 1.18 ||
               (_motTitre.hasMatch(l.texte) && l.texte.length < 60) ||
               (sansPoint &&
                   ecartAvant > interligne * 1.6 &&
                   ecartApres > interligne * 1.6 &&
-                  l.texte.length < 70));
+                  l.texte.length < 70)));
 
       if (estTitre) {
         // Plusieurs lignes d'un même titre (même taille, rapprochées).
@@ -264,7 +327,7 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
         continue;
       }
 
-      var nouveau = blocs.isEmpty || blocs.last.titre;
+      var nouveau = blocs.isEmpty || blocs.last.titre || blocs.last.sommaire;
       if (!nouveau && prec != null) {
         final ecartFort = ecartAvant > interligne * 1.45;
         final alinea = l.gauche > margeG + tailleCorps * 0.8 &&
@@ -298,6 +361,12 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
   for (final b in blocs) {
     final t = b.texte.toString().trim();
     if (t.isEmpty) continue;
+    if (b.sommaire) {
+      phrases.add(t);
+      numPages.add(b.page);
+      roles.add(Role.sommaire);
+      continue;
+    }
     if (b.titre) {
       phrases.add(t);
       numPages.add(b.page);

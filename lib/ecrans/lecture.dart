@@ -100,6 +100,29 @@ class _EcranLectureState extends State<EcranLecture> {
     );
   }
 
+  /// Toucher une entrée de la table des matières mène au chapitre.
+  int _cibleDuSommaire(ContenuLivre c, int i) {
+    if (i >= c.roles.length || c.roles[i] != 3) return i;
+    String norm(String t) => t
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-zà-ÿ0-9]+'), ' ')
+        .trim();
+    final entree = norm(c.phrases[i]);
+    if (entree.isEmpty) return i;
+    final debut = entree.length > 24 ? entree.substring(0, 24) : entree;
+    // Le titre peut être coupé en deux (« CHAPITRE I » puis son intitulé) :
+    // on compare avec chaque titre et avec le titre suivant collé.
+    for (var k = i + 1; k < c.phrases.length; k++) {
+      if (c.roles[k] != 2) continue;
+      var t = norm(c.phrases[k]);
+      if (k + 1 < c.phrases.length && c.roles[k + 1] == 2) {
+        t = '$t ${norm(c.phrases[k + 1])}';
+      }
+      if (t.startsWith(debut) || entree.startsWith(t)) return k;
+    }
+    return i;
+  }
+
   Future<void> _actionsPhrase(int i) async {
     final c = lecteur.contenu!;
     final l = lecteur.livre!;
@@ -336,9 +359,10 @@ class _EcranLectureState extends State<EcranLecture> {
                             titre: titre,
                             active: lecteur.index,
                             taille: taille,
+                            sommaire: c.roles.length > debut && c.roles[debut] == 3,
                             onTap: (i) {
                               setState(() => _suivre = true);
-                              lecteur.lire(i);
+                              lecteur.lire(_cibleDuSommaire(c, i));
                             },
                             onLongPress: _actionsPhrase,
                           ),
@@ -415,6 +439,7 @@ class _BlocTexte extends StatefulWidget {
   final List<String> phrases;
   final int debut, fin, active;
   final bool titre;
+  final bool sommaire;
   final double taille;
   final void Function(int) onTap, onLongPress;
   const _BlocTexte({
@@ -422,6 +447,7 @@ class _BlocTexte extends StatefulWidget {
     required this.debut,
     required this.fin,
     required this.titre,
+    this.sommaire = false,
     required this.active,
     required this.taille,
     required this.onTap,
@@ -451,7 +477,7 @@ class _BlocTexteState extends State<_BlocTexte> {
   Widget build(BuildContext context) {
     final spans = <TextSpan>[];
     _debuts = [];
-    var pos = widget.titre ? 0 : 1; // 1 = alinéa ajouté en tête
+    var pos = widget.titre || widget.sommaire ? 0 : 1; // 1 = alinéa en tête
     for (var i = widget.debut; i <= widget.fin; i++) {
       final t = i == widget.fin ? widget.phrases[i] : '${widget.phrases[i]} ';
       _debuts.add(pos);
@@ -468,7 +494,9 @@ class _BlocTexteState extends State<_BlocTexte> {
         ),
       ));
     }
-    final style = widget.titre
+    final style = widget.sommaire
+        ? TextStyle(fontSize: widget.taille * 0.85, height: 1.3, color: cyan)
+        : widget.titre
         ? TextStyle(
             fontSize: widget.taille * 1.3,
             fontWeight: FontWeight.bold,
@@ -482,7 +510,9 @@ class _BlocTexteState extends State<_BlocTexte> {
       child: Padding(
         padding: widget.titre
             ? const EdgeInsets.only(top: 28, bottom: 14)
-            : const EdgeInsets.only(bottom: 14),
+            : widget.sommaire
+                ? const EdgeInsets.only(bottom: 8)
+                : const EdgeInsets.only(bottom: 14),
         child: RichText(
           key: _cle,
           textAlign: widget.titre ? TextAlign.center : TextAlign.justify,
@@ -490,7 +520,7 @@ class _BlocTexteState extends State<_BlocTexte> {
           text: TextSpan(
             style: style,
             children: [
-              if (!widget.titre) const TextSpan(text: '\u2003'),
+              if (!widget.titre && !widget.sommaire) const TextSpan(text: '\u2003'),
               ...spans,
             ],
           ),
