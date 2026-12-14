@@ -12,3 +12,8 @@ L'APK est construit automatiquement par GitHub Actions à chaque envoi sur `main
 
 ## État
 Étape 1 : test de la voix Siwis (lecture phrase par phrase, surlignage, mesure de vitesse).
+
+## Signature
+La clé est créée automatiquement au premier build après l'ajout du secret
+`KEYSTORE_PASSWORD`, puis rangée chiffrée dans `android/moravox.jks.enc`.
+Garde ce mot de passe : sans lui, il faudra désinstaller l'appli une fois.
