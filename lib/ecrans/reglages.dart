@@ -1,0 +1,101 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../donnees.dart';
+import '../lecteur.dart';
+import '../theme.dart';
+
+class EcranReglages extends StatelessWidget {
+  final Donnees donnees;
+  final Lecteur lecteur;
+  const EcranReglages({super.key, required this.donnees, required this.lecteur});
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([donnees, lecteur]),
+      builder: (context, _) {
+        final r = donnees.reglages;
+        return Scaffold(
+          appBar: AppBar(title: const Text('Réglages')),
+          body: ListView(
+            padding: const EdgeInsets.all(8),
+            children: [
+              const _Titre('Voix'),
+              ListTile(
+                leading: const Icon(Icons.record_voice_over, color: cyan),
+                title: const Text('Siwis (française, hors ligne)'),
+                subtitle: Text(lecteur.etatMoteur),
+              ),
+              ListTile(
+                title: Text('Vitesse de lecture : ×${r.vitesse.toStringAsFixed(1)}'),
+                subtitle: Slider(
+                  value: r.vitesse,
+                  min: 0.6,
+                  max: 2.0,
+                  divisions: 14,
+                  label: '×${r.vitesse.toStringAsFixed(1)}',
+                  onChanged: (v) {
+                    r.vitesse = v;
+                    donnees.rafraichir();
+                  },
+                  onChangeEnd: (v) => lecteur.changerVitesse(v),
+                ),
+              ),
+              const _Titre('Affichage'),
+              ListTile(
+                title: Text('Taille du texte : ${r.taillePolice.round()}'),
+                subtitle: Slider(
+                  value: r.taillePolice,
+                  min: 14,
+                  max: 30,
+                  divisions: 8,
+                  onChanged: (v) {
+                    r.taillePolice = v;
+                    donnees.rafraichir();
+                  },
+                  onChangeEnd: (_) => donnees.sauverReglages(),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Text('Aperçu du texte de lecture.',
+                    style: TextStyle(fontSize: r.taillePolice)),
+              ),
+              const _Titre('Import des PDF'),
+              SwitchListTile(
+                title: const Text('Retirer en-têtes, pieds de page et numéros'),
+                subtitle: const Text(
+                    "S'applique aux prochains livres importés. Pour un livre déjà importé, "
+                    'supprime-le puis importe-le de nouveau.'),
+                value: r.filtrerEntetes,
+                onChanged: (v) {
+                  r.filtrerEntetes = v;
+                  donnees.sauverReglages();
+                },
+              ),
+              const _Titre('À propos'),
+              ListTile(
+                title: const Text('MoraVox pour Android'),
+                subtitle: Text(
+                    '${donnees.livres.length} livre(s), ${donnees.carnet.length} note(s). '
+                    'Tout reste sur ce téléphone, sans connexion.'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Titre extends StatelessWidget {
+  final String texte;
+  const _Titre(this.texte);
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+        child: Text(texte.toUpperCase(),
+            style: const TextStyle(
+                color: violet, fontWeight: FontWeight.bold, letterSpacing: 1.2)),
+      );
+}

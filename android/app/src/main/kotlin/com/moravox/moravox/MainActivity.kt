@@ -1,5 +1,6 @@
 package com.moravox.moravox
 
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 
-class MainActivity : FlutterActivity()
+// AudioServiceActivity permet la lecture écran éteint (service de lecture).
+class MainActivity : AudioServiceActivity()

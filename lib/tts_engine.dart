@@ -44,6 +44,7 @@ class TtsEngine {
   int _prochainId = 0;
   final Map<int, Completer<PhraseAudio?>> _enAttente = {};
   late String _dossierTemp;
+  final int _lancement = DateTime.now().millisecondsSinceEpoch;
 
   /// Prépare la voix (copie du modèle au premier lancement) et démarre
   /// l'isolate de calcul. [etape] reçoit des messages d'avancement.
@@ -120,7 +121,8 @@ class TtsEngine {
     final samples =
         (msg['samples'] as TransferableTypedData).materialize().asFloat32List();
     final sampleRate = msg['sampleRate'] as int;
-    final chemin = p.join(_dossierTemp, 'phrase_${msg['id']}.wav');
+    final chemin = p.join(
+        _dossierTemp, 'phrase_${_lancement}_${msg['id']}.wav');
     sherpa.writeWave(filename: chemin, samples: samples, sampleRate: sampleRate);
     c.complete(PhraseAudio(
         chemin, samples.length / sampleRate, (msg['ms'] as int) / 1000.0));

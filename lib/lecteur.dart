@@ -1,0 +1,286 @@
+// Lecteur : enchaîne les phrases d'un livre, prépare les suivantes à
+// l'avance et les place dans une file de lecture audio. La file continue
+// écran éteint (service de lecture Android, commandes sur l'écran de
+// verrouillage).
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart';
+import 'package:just_audio/just_audio.dart';
+import 'package:just_audio_background/just_audio_background.dart';
+
+import 'donnees.dart';
+import 'tts_engine.dart';
+
+class Lecteur extends ChangeNotifier {
+  final Donnees donnees;
+  Lecteur(this.donnees);
+
+  final TtsEngine moteur = TtsEngine(voixSiwis);
+  final AudioPlayer _player = AudioPlayer();
+
+  String etatMoteur = 'Chargement de la voix…';
+  bool moteurPret = false;
+  String? erreurMoteur;
+
+  Livre? livre;
+  ContenuLivre? contenu;
+  int index = 0;
+  bool enLecture = false;
+  bool enPreparation = false;
+
+  int _session = 0;
+  int? _pompeSession;
+  final List<int> _indices = []; // phrase de chaque élément de la file
+  final List<String> _fichiers = [];
+  int _prochaine = 0; // prochaine phrase à préparer
+  int _nettoyeJusqua = 0;
+
+  Future<void> init() async {
+    final session = await AudioSession.instance;
+    await session.configure(const AudioSessionConfiguration.speech());
+    // Un appel ou une autre appli qui joue du son met la lecture en pause.
+    session.interruptionEventStream.listen((e) {
+      if (e.begin && enLecture) pause();
+    });
+    session.becomingNoisyEventStream.listen((_) {
+      if (enLecture) pause(); // écouteurs débranchés
+    });
+
+    _player.currentIndexStream.listen(_surChangementElement);
+    _player.playerStateStream.listen(_surEtatLecteur);
+
+    try {
+      await moteur.init((e) {
+        etatMoteur = e;
+        notifyListeners();
+      });
+      moteurPret = true;
+      etatMoteur = 'Voix prête';
+    } catch (e) {
+      erreurMoteur = '$e';
+      etatMoteur = 'Erreur de la voix : $e';
+    }
+    notifyListeners();
+  }
+
+  int get nbPhrases => contenu?.phrases.length ?? 0;
+  int get pageCourante =>
+      (contenu == null || contenu!.pages.isEmpty) ? 1 : contenu!.pages[index.clamp(0, nbPhrases - 1)];
+
+  Future<void> ouvrirLivre(Livre l) async {
+    if (livre?.id == l.id && contenu != null) return;
+    await arreter();
+    livre = l;
+    contenu = await donnees.contenu(l);
+    index = l.position.clamp(0, contenu!.phrases.length - 1);
+    notifyListeners();
+  }
+
+  void fermerLivreSiSupprime() {
+    if (livre != null && donnees.livreParId(livre!.id) == null) {
+      arreter();
+      livre = null;
+      contenu = null;
+      index = 0;
+      notifyListeners();
+    }
+  }
+
+  /// Lit à partir de la phrase [depuis].
+  Future<void> lire(int depuis) async {
+    if (contenu == null || !moteurPret) return;
+    final s = ++_session;
+    index = depuis.clamp(0, nbPhrases - 1);
+    enLecture = true;
+    enPreparation = true;
+    notifyListeners();
+    await _player.stop();
+    await _player.clearAudioSources();
+    if (s != _session) return;
+    _supprimerFichiers(0, _fichiers.length);
+    _indices.clear();
+    _fichiers.clear();
+    _nettoyeJusqua = 0;
+    _prochaine = index;
+    _pomper(s);
+  }
+
+  void pause() {
+    enLecture = false;
+    enPreparation = false;
+    _session++;
+    _player.pause();
+    if (livre != null) donnees.memoriserPosition(livre!, index, forcer: true);
+    notifyListeners();
+  }
+
+  /// Reprend à la phrase en cours (relue depuis son début).
+  void reprendre() => lire(index);
+
+  void basculer() => enLecture ? pause() : reprendre();
+
+  void suivante() {
+    if (index + 1 < nbPhrases) {
+      enLecture ? lire(index + 1) : placer(index + 1);
+    }
+  }
+
+  void precedente() {
+    if (index > 0) enLecture ? lire(index - 1) : placer(index - 1);
+  }
+
+  void placer(int i) {
+    index = i;
+    if (livre != null) donnees.memoriserPosition(livre!, i, forcer: true);
+    notifyListeners();
+  }
+
+  Future<void> arreter() async {
+    _session++;
+    enLecture = false;
+    enPreparation = false;
+    await _player.stop();
+    if (livre != null) donnees.memoriserPosition(livre!, index, forcer: true);
+    notifyListeners();
+  }
+
+  /// Change la vitesse ; si on lit, on repart de la phrase en cours.
+  Future<void> changerVitesse(double v) async {
+    donnees.reglages.vitesse = v;
+    await donnees.sauverReglages();
+    if (enLecture) lire(index);
+  }
+
+  // ── File de lecture ──
+
+  Future<void> _pomper(int s) async {
+    if (_pompeSession == s) return;
+    _pompeSession = s;
+    try {
+      while (s == _session &&
+          contenu != null &&
+          _prochaine < contenu!.phrases.length) {
+        final courant = _player.currentIndex ?? 0;
+        if (_indices.length - 1 - courant >= 2) break; // 2 phrases d'avance
+        final i = _prochaine++;
+        final c = contenu!;
+        final l = livre!;
+        PhraseAudio? audio;
+        try {
+          audio = await moteur.synthetiser(c.phrases[i],
+              vitesse: donnees.reglages.vitesse);
+        } catch (_) {
+          audio = null; // phrase impossible à dire : on passe
+        }
+        if (s != _session) {
+          if (audio != null) _supprimer(audio.cheminWav);
+          return;
+        }
+        if (audio == null) continue;
+        final source = AudioSource.file(
+          audio.cheminWav,
+          tag: MediaItem(
+            id: audio.cheminWav,
+            title: l.titre,
+            album: 'Page ${c.pages[i]} sur ${l.nbPages}',
+            artist: 'MoraVox',
+          ),
+        );
+        final etaitFini =
+            _player.processingState == ProcessingState.completed;
+        _indices.add(i);
+        _fichiers.add(audio.cheminWav);
+        if (_indices.length == 1) {
+          await _player.setAudioSources([source]);
+          if (s == _session) _player.play();
+        } else {
+          await _player.addAudioSource(source);
+          if (etaitFini && s == _session) {
+            await _player.seek(Duration.zero, index: _indices.length - 1);
+            _player.play();
+          }
+        }
+      }
+    } finally {
+      if (_pompeSession == s) _pompeSession = null;
+    }
+    // Fin du livre : rien à préparer et dernière phrase terminée.
+    if (s == _session &&
+        contenu != null &&
+        _prochaine >= contenu!.phrases.length &&
+        _player.processingState == ProcessingState.completed) {
+      _finDuLivre();
+    }
+  }
+
+  void _surChangementElement(int? i) {
+    if (i == null || i >= _indices.length) return;
+    index = _indices[i];
+    enPreparation = false;
+    if (livre != null) donnees.memoriserPosition(livre!, index);
+    // Effacer les fichiers audio déjà lus.
+    if (i - 2 > _nettoyeJusqua) {
+      _supprimerFichiers(_nettoyeJusqua, i - 2);
+      _nettoyeJusqua = i - 2;
+    }
+    notifyListeners();
+    _pomper(_session);
+  }
+
+  void _surEtatLecteur(PlayerState etat) {
+    // Pause ou lecture demandée depuis l'écran de verrouillage.
+    if (etat.processingState == ProcessingState.ready &&
+        etat.playing != enLecture &&
+        !enPreparation) {
+      if (etat.playing) {
+        enLecture = true;
+        _session++;
+        _pompeSession = null;
+        _pomper(_session);
+      } else {
+        enLecture = false;
+        if (livre != null) donnees.memoriserPosition(livre!, index, forcer: true);
+      }
+      notifyListeners();
+    }
+    if (etat.processingState == ProcessingState.completed && enLecture) {
+      if (contenu != null && _prochaine >= contenu!.phrases.length) {
+        _finDuLivre();
+      } else {
+        enPreparation = true; // la phrase suivante est encore en calcul
+        notifyListeners();
+        _pomper(_session);
+      }
+    }
+  }
+
+  void _finDuLivre() {
+    enLecture = false;
+    enPreparation = false;
+    _session++;
+    if (livre != null) {
+      donnees.memoriserPosition(livre!, nbPhrases - 1, forcer: true);
+    }
+    notifyListeners();
+  }
+
+  void _supprimerFichiers(int de, int a) {
+    for (var k = de; k < a && k < _fichiers.length; k++) {
+      _supprimer(_fichiers[k]);
+    }
+  }
+
+  void _supprimer(String chemin) {
+    File(chemin).delete().catchError((_) => File(chemin));
+  }
+
+  @override
+  void dispose() {
+    _player.dispose();
+    moteur.fermer();
+    super.dispose();
+  }
+}
