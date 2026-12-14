@@ -33,17 +33,33 @@ jobs:
           cp vits-piper-fr_FR-siwis-medium/tokens.txt assets/voix/siwis/
           rm -rf siwis.tar.bz2 vits-piper-fr_FR-siwis-medium
 
+      # La clé de signature est créée une seule fois, ici même, puis rangée
+      # chiffrée dans le dépôt (android/moravox.jks.enc). Seul le secret
+      # KEYSTORE_PASSWORD, choisi par Kena, permet de la déchiffrer.
       - name: Clé de signature
         env:
-          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > android/app/moravox.jks
-            printf 'storeFile=moravox.jks\nstorePassword=%s\nkeyAlias=moravox\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/key.properties
-          else
-            echo "::warning::Pas de clé configurée : APK signé avec une clé de test."
+          if [ -z "$KEYSTORE_PASSWORD" ]; then
+            echo "::warning::Secret KEYSTORE_PASSWORD absent : APK signé avec une clé de test."
+            exit 0
           fi
+          if [ ! -f android/moravox.jks.enc ]; then
+            keytool -genkeypair -keystore android/app/moravox.jks -storetype PKCS12 \
+              -alias moravox -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass:env KEYSTORE_PASSWORD -keypass:env KEYSTORE_PASSWORD -dname "CN=MoraVox"
+            openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt \
+              -in android/app/moravox.jks -out android/moravox.jks.enc -pass env:KEYSTORE_PASSWORD
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add android/moravox.jks.enc
+            git commit -m "Clé de signature chiffrée (créée automatiquement) [skip ci]"
+            git push
+          else
+            openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+              -in android/moravox.jks.enc -out android/app/moravox.jks -pass env:KEYSTORE_PASSWORD
+          fi
+          printf 'storeFile=moravox.jks\nstorePassword=%s\nkeyAlias=moravox\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/key.properties
 
       - name: Tests
         run: flutter test
