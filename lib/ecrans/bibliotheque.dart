@@ -77,6 +77,42 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
     }
   }
 
+  Future<void> _reimporter(Livre l) async {
+    final avancement = ValueNotifier<String>('Ouverture du PDF…');
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Réimport en cours'),
+        content: Row(children: [
+          const CircularProgressIndicator(),
+          const SizedBox(width: 20),
+          Expanded(
+            child: ValueListenableBuilder<String>(
+                valueListenable: avancement, builder: (_, v, _) => Text(v)),
+          ),
+        ]),
+      ),
+    );
+    String? erreur;
+    final ouvert = widget.lecteur.livre?.id == l.id;
+    if (ouvert) await widget.lecteur.arreter();
+    try {
+      await reimporterPdf(widget.donnees, l,
+          progression: (pg, total) =>
+              avancement.value = 'Analyse de la mise en page : page $pg sur $total');
+      if (ouvert) await widget.lecteur.recharger();
+    } catch (e) {
+      erreur = '$e';
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(erreur == null
+            ? '« ${l.titre} » réimporté : titres et paragraphes reconnus.'
+            : 'Réimport impossible : $erreur')));
+  }
+
   Future<void> _ouvrir(Livre l) async {
     await widget.lecteur.ouvrirLivre(l);
     widget.allerALecture();
@@ -98,6 +134,13 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
               leading: const Icon(Icons.replay),
               title: const Text('Reprendre au début'),
               onTap: () => Navigator.pop(ctx, 'debut')),
+          ListTile(
+              leading: const Icon(Icons.auto_fix_high),
+              title: const Text('Réimporter (titres et paragraphes)'),
+              subtitle: l.formatImport < 2
+                  ? const Text('Conseillé : ce livre a été importé avec l\'ancienne version')
+                  : null,
+              onTap: () => Navigator.pop(ctx, 'reimporter')),
           ListTile(
               leading: const Icon(Icons.edit),
               title: const Text('Renommer'),
@@ -121,6 +164,8 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
           widget.donnees.memoriserPosition(l, 0, forcer: true);
         }
         _ouvrir(l);
+      case 'reimporter':
+        await _reimporter(l);
       case 'renommer':
         final ctrl = TextEditingController(text: l.titre);
         final titre = await showDialog<String>(
@@ -243,6 +288,9 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
                             const SizedBox(height: 4),
                             Text(
                                 '${(l.progression * 100).round()} % · ${l.nbPages} pages'),
+                            if (l.formatImport < 2)
+                              const Text('Ancien import : ⋮ puis « Réimporter »',
+                                  style: TextStyle(color: cyan, fontSize: 12)),
                           ],
                         ),
                         trailing: IconButton(

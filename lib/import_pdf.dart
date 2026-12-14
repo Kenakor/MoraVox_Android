@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 
 import 'donnees.dart';
+import 'mise_en_page.dart';
 import 'nettoyage.dart';
 
 class ErreurImport implements Exception {
@@ -42,15 +43,9 @@ Future<Livre> importerPdf(
           "Ce fichier n'a pas pu être ouvert. Il est peut-être protégé par un mot de passe ou abîmé.");
     }
     final total = doc.pages.length;
-    final pagesBrutes = <String>[];
-    for (var i = 0; i < total; i++) {
-      final texte = await doc.pages[i].loadText();
-      pagesBrutes.add(texte?.fullText ?? '');
-      if (i % 5 == 0 || i == total - 1) progression(i + 1, total);
-    }
-    final nettoye =
-        nettoyerPages(pagesBrutes, filtrer: donnees.reglages.filtrerEntetes);
-    if (nettoye.phrases.isEmpty) {
+    final contenu = await _extraire(doc, donnees.reglages.filtrerEntetes,
+        progression);
+    if (contenu.phrases.isEmpty) {
       throw ErreurImport(
           "Ce PDF ne contient pas de texte lisible : c'est sans doute un scan (des images de pages). "
           "La lecture des scans (OCR) n'est pas encore disponible.");
@@ -61,15 +56,73 @@ Future<Livre> importerPdf(
       fichierPdf: copie.path,
       ajoute: DateTime.now(),
       nbPages: total,
-      nbPhrases: nettoye.phrases.length,
+      nbPhrases: contenu.phrases.length,
     );
-    await donnees.ajouterLivre(
-        livre, ContenuLivre(nettoye.phrases, nettoye.pages));
+    await donnees.ajouterLivre(livre, contenu);
     return livre;
   } catch (e) {
     if (await copie.exists()) await copie.delete();
     rethrow;
   } finally {
     await doc?.dispose();
+  }
+}
+
+/// Extrait le texte structuré (titres, paragraphes) de tout le document.
+Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
+    void Function(int page, int total) progression) async {
+  final total = doc.pages.length;
+  final pages = <PageLue>[];
+  final brutes = <String>[];
+  var avecPositions = true;
+  for (var i = 0; i < total; i++) {
+    final page = doc.pages[i];
+    final texte = await page.loadText();
+    final plein = texte?.fullText ?? '';
+    brutes.add(plein);
+    final rects = texte?.charRects ?? const <PdfRect>[];
+    if (plein.trim().isNotEmpty && rects.length < plein.length ~/ 2) {
+      avecPositions = false;
+    }
+    pages.add(PageLue(
+        page.width,
+        page.height,
+        lignesDepuisCaracteres(
+            plein,
+            [for (final r in rects) [r.left, r.top, r.right, r.bottom]],
+            page.height)));
+    if (i % 5 == 0 || i == total - 1) progression(i + 1, total);
+  }
+  if (avecPositions) {
+    final s = structurer(pages, filtrer: filtrer);
+    if (s.phrases.isNotEmpty) return ContenuLivre(s.phrases, s.pages, s.roles);
+  }
+  // Secours : sans positions des lettres, ancien découpage.
+  final n = nettoyerPages(brutes, filtrer: filtrer);
+  return ContenuLivre(n.phrases, n.pages, List.filled(n.phrases.length, 0));
+}
+
+/// Refait l'extraction d'un livre déjà importé, en gardant à peu près
+/// l'endroit où on s'était arrêté.
+Future<void> reimporterPdf(Donnees donnees, Livre livre,
+    {required void Function(int page, int total) progression}) async {
+  await pdfrxFlutterInitialize();
+  final doc = await PdfDocument.openFile(livre.fichierPdf);
+  try {
+    final ancienRatio = livre.progression;
+    final contenu =
+        await _extraire(doc, donnees.reglages.filtrerEntetes, progression);
+    if (contenu.phrases.isEmpty) {
+      throw ErreurImport("Aucun texte lisible dans ce PDF.");
+    }
+    livre.nbPages = doc.pages.length;
+    livre.nbPhrases = contenu.phrases.length;
+    livre.formatImport = 2;
+    livre.position = (ancienRatio * contenu.phrases.length)
+        .floor()
+        .clamp(0, contenu.phrases.length - 1);
+    await donnees.ajouterLivre(livre, contenu);
+  } finally {
+    await doc.dispose();
   }
 }

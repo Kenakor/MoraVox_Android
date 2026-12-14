@@ -99,7 +99,9 @@ class TtsEngine {
   }
 
   /// Synthétise une phrase. Renvoie null si la phrase ne contient rien à dire.
-  Future<PhraseAudio?> synthetiser(String phrase, {double vitesse = 1.0}) {
+  /// [pauseApres] : silence ajouté après la phrase, en secondes.
+  Future<PhraseAudio?> synthetiser(String phrase,
+      {double vitesse = 1.0, double pauseApres = 0}) {
     final phonemes = piper.PiperPhonemize.phonemize(phrase, voice: voix.langueEspeak)
         .where((s) => s.isNotEmpty)
         .toList();
@@ -107,7 +109,8 @@ class TtsEngine {
     final id = _prochainId++;
     final c = Completer<PhraseAudio?>();
     _enAttente[id] = c;
-    _versWorker!.send({'id': id, 'phonemes': phonemes, 'vitesse': vitesse});
+    _versWorker!.send(
+        {'id': id, 'phonemes': phonemes, 'vitesse': vitesse, 'pause': pauseApres});
     return c.future;
   }
 
@@ -150,7 +153,7 @@ class TtsEngine {
                 model: msg['model'] as String,
                 tokens: msg['tokens'] as String,
               ),
-              numThreads: 2,
+              numThreads: 4,
               debug: false,
             ),
             maxNumSentences: 1,
@@ -176,10 +179,13 @@ class TtsEngine {
           ),
         );
         chrono.stop();
+        // Silence ajouté à la fin (titres, fins de paragraphe).
+        final pause = ((msg['pause'] as num?)?.toDouble() ?? 0) * audio.sampleRate;
+        final samples = Float32List(audio.samples.length + pause.round())
+          ..setRange(0, audio.samples.length, audio.samples);
         versPrincipal.send({
           'id': id,
-          'samples': TransferableTypedData.fromList(
-              [Float32List.fromList(audio.samples)]),
+          'samples': TransferableTypedData.fromList([samples]),
           'sampleRate': audio.sampleRate,
           'ms': chrono.elapsedMilliseconds,
         });

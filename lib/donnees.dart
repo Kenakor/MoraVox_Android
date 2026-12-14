@@ -13,8 +13,9 @@ class Livre {
   String titre;
   final String fichierPdf; // copie du PDF dans l'appli
   final DateTime ajoute;
-  final int nbPages;
-  final int nbPhrases;
+  int nbPages;
+  int nbPhrases;
+  int formatImport; // 2 = titres et paragraphes reconnus
   int position; // index de la phrase où reprendre
   DateTime? derniereLecture;
 
@@ -27,6 +28,7 @@ class Livre {
     required this.nbPhrases,
     this.position = 0,
     this.derniereLecture,
+    this.formatImport = 2,
   });
 
   double get progression => nbPhrases == 0 ? 0 : position / nbPhrases;
@@ -39,6 +41,7 @@ class Livre {
         'nbPages': nbPages,
         'nbPhrases': nbPhrases,
         'position': position,
+        'formatImport': formatImport,
         'derniereLecture': derniereLecture?.toIso8601String(),
       };
 
@@ -50,6 +53,7 @@ class Livre {
         nbPages: j['nbPages'],
         nbPhrases: j['nbPhrases'],
         position: j['position'] ?? 0,
+        formatImport: j['formatImport'] ?? 1,
         derniereLecture: j['derniereLecture'] == null
             ? null
             : DateTime.parse(j['derniereLecture']),
@@ -59,7 +63,8 @@ class Livre {
 class ContenuLivre {
   final List<String> phrases;
   final List<int> pages;
-  ContenuLivre(this.phrases, this.pages);
+  final List<int> roles; // 0 normal, 1 fin de paragraphe, 2 titre
+  ContenuLivre(this.phrases, this.pages, this.roles);
 }
 
 enum TypeNote { citation, signet, mot, note }
@@ -197,16 +202,23 @@ class Donnees extends ChangeNotifier {
   // ── Livres ──
   Future<void> ajouterLivre(Livre livre, ContenuLivre contenu) async {
     await File(p.join(dossierLivres.path, '${livre.id}.json')).writeAsString(
-        jsonEncode({'phrases': contenu.phrases, 'pages': contenu.pages}));
-    livres.insert(0, livre);
+        jsonEncode({
+      'phrases': contenu.phrases,
+      'pages': contenu.pages,
+      'roles': contenu.roles,
+    }));
+    if (!livres.any((l) => l.id == livre.id)) livres.insert(0, livre);
     await sauverLivres();
   }
 
   Future<ContenuLivre> contenu(Livre livre) async {
     final j = jsonDecode(await File(p.join(dossierLivres.path, '${livre.id}.json'))
         .readAsString());
+    final phrases = (j['phrases'] as List).cast<String>();
     return ContenuLivre(
-        (j['phrases'] as List).cast<String>(), (j['pages'] as List).cast<int>());
+        phrases,
+        (j['pages'] as List).cast<int>(),
+        (j['roles'] as List?)?.cast<int>() ?? List.filled(phrases.length, 0));
   }
 
   Future<void> supprimerLivre(Livre livre) async {

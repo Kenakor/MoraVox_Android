@@ -14,6 +14,8 @@ List<String> decouperPhrases(String texte) {
   for (final m in fin.allMatches(propre)) {
     final morceau = propre.substring(debut, m.start);
     final dernierMot = RegExp(r'([\wÀ-ÿ.\-°]+)$').firstMatch(morceau)?.group(1);
+    // Numéro de liste en début de morceau (« 1. », « IV. ») : on ne coupe pas.
+    if (RegExp(r'^\s*([0-9]{1,3}|[IVXLC]{1,6}|[a-z])$').hasMatch(morceau)) continue;
     if (dernierMot != null &&
         propre[m.start] == '.' &&
         (_abreviations.contains(dernierMot) ||

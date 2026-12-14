@@ -37,6 +37,7 @@ class Lecteur extends ChangeNotifier {
   final List<String> _fichiers = [];
   int _prochaine = 0; // prochaine phrase à préparer
   int _nettoyeJusqua = 0;
+  int? _reprendreA; // élément où reprendre après une attente de calcul
 
   Future<void> init() async {
     final session = await AudioSession.instance;
@@ -79,6 +80,15 @@ class Lecteur extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Recharge le contenu du livre ouvert (après un réimport).
+  Future<void> recharger() async {
+    final l = livre;
+    if (l == null) return;
+    contenu = await donnees.contenu(l);
+    index = l.position.clamp(0, contenu!.phrases.length - 1);
+    notifyListeners();
+  }
+
   void fermerLivreSiSupprime() {
     if (livre != null && donnees.livreParId(livre!.id) == null) {
       arreter();
@@ -104,6 +114,7 @@ class Lecteur extends ChangeNotifier {
     _indices.clear();
     _fichiers.clear();
     _nettoyeJusqua = 0;
+    _reprendreA = null;
     _prochaine = index;
     _pomper(s);
   }
@@ -164,14 +175,14 @@ class Lecteur extends ChangeNotifier {
           contenu != null &&
           _prochaine < contenu!.phrases.length) {
         final courant = _player.currentIndex ?? 0;
-        if (_indices.length - 1 - courant >= 2) break; // 2 phrases d'avance
+        if (_indices.length - 1 - courant >= 4) break; // 4 phrases d'avance
         final i = _prochaine++;
         final c = contenu!;
         final l = livre!;
         PhraseAudio? audio;
         try {
           audio = await moteur.synthetiser(c.phrases[i],
-              vitesse: donnees.reglages.vitesse);
+              vitesse: donnees.reglages.vitesse, pauseApres: _pause(c, i));
         } catch (_) {
           audio = null; // phrase impossible à dire : on passe
         }
@@ -189,8 +200,6 @@ class Lecteur extends ChangeNotifier {
             artist: 'MoraVox',
           ),
         );
-        final etaitFini =
-            _player.processingState == ProcessingState.completed;
         _indices.add(i);
         _fichiers.add(audio.cheminWav);
         if (_indices.length == 1) {
@@ -198,8 +207,12 @@ class Lecteur extends ChangeNotifier {
           if (s == _session) _player.play();
         } else {
           await _player.addAudioSource(source);
-          if (etaitFini && s == _session) {
-            await _player.seek(Duration.zero, index: _indices.length - 1);
+          // La lecture attendait cette phrase : on repart exactement d'elle
+          // (une seule fois, pour ne jamais sauter de phrase).
+          final reprise = _reprendreA;
+          if (reprise != null && reprise < _indices.length && s == _session) {
+            _reprendreA = null;
+            await _player.seek(Duration.zero, index: reprise);
             _player.play();
           }
         }
@@ -250,11 +263,23 @@ class Lecteur extends ChangeNotifier {
       if (contenu != null && _prochaine >= contenu!.phrases.length) {
         _finDuLivre();
       } else {
-        enPreparation = true; // la phrase suivante est encore en calcul
+        // La phrase suivante est encore en calcul : on la lira dès qu'elle
+        // sera prête.
+        _reprendreA ??= _indices.length;
+        enPreparation = true;
         notifyListeners();
         _pomper(_session);
       }
     }
+  }
+
+  /// Silence après une phrase, pour respirer comme un lecteur humain.
+  double _pause(ContenuLivre c, int i) {
+    final role = i < c.roles.length ? c.roles[i] : 0;
+    final suivantTitre = i + 1 < c.roles.length && c.roles[i + 1] == 2;
+    var p = switch (role) { 2 => 1.0, 1 => 0.55, _ => 0.08 };
+    if (suivantTitre) p = p < 1.0 ? 1.0 : p;
+    return p / donnees.reglages.vitesse.clamp(0.5, 2.0);
   }
 
   void _finDuLivre() {

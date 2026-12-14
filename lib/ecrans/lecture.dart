@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
@@ -27,6 +28,32 @@ class _EcranLectureState extends State<EcranLecture> {
   String? _livreAffiche;
   bool _suivre = true;
 
+  // Blocs affichés : un titre ou un paragraphe (plage de phrases).
+  List<(int, int, bool)> _blocs = [];
+  List<int> _blocDePhrase = [];
+  ContenuLivre? _contenuDesBlocs;
+
+  void _calculerBlocs(ContenuLivre c) {
+    if (identical(c, _contenuDesBlocs)) return;
+    _contenuDesBlocs = c;
+    final blocs = <(int, int, bool)>[];
+    final blocDe = List<int>.filled(c.phrases.length, 0);
+    var debut = 0;
+    for (var i = 0; i < c.phrases.length; i++) {
+      final role = i < c.roles.length ? c.roles[i] : 1;
+      final suivantTitre = i + 1 < c.roles.length && c.roles[i + 1] == 2;
+      // Livres importés avant la v5 (sans rôles) : une phrase par bloc.
+      final fin = role != 0 || suivantTitre || c.roles.every((r) => r == 0);
+      blocDe[i] = blocs.length;
+      if (fin || i == c.phrases.length - 1) {
+        blocs.add((debut, i, role == 2));
+        debut = i + 1;
+      }
+    }
+    _blocs = blocs;
+    _blocDePhrase = blocDe;
+  }
+
   Lecteur get lecteur => widget.lecteur;
 
   @override
@@ -47,18 +74,27 @@ class _EcranLectureState extends State<EcranLecture> {
       _dernierIndexSuivi = -1;
       _suivre = true;
     }
+    final c = lecteur.contenu;
+    if (c != null) _calculerBlocs(c);
     if (lecteur.index != _dernierIndexSuivi && _suivre) {
+      final changeDeBloc = _dernierIndexSuivi < 0 ||
+          _dernierIndexSuivi >= _blocDePhrase.length ||
+          lecteur.index >= _blocDePhrase.length ||
+          _blocDePhrase[_dernierIndexSuivi] != _blocDePhrase[lecteur.index];
       _dernierIndexSuivi = lecteur.index;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _centrer());
+      if (changeDeBloc) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _centrer());
+      }
     }
   }
 
   void _centrer({bool force = false}) {
     if (!_scroll.isAttached || lecteur.nbPhrases == 0) return;
     if (force) setState(() => _suivre = true);
+    if (lecteur.index >= _blocDePhrase.length) return;
     _scroll.scrollTo(
-      index: lecteur.index,
-      alignment: 0.3,
+      index: _blocDePhrase[lecteur.index],
+      alignment: 0.15,
       duration: const Duration(milliseconds: 350),
       curve: Curves.easeOut,
     );
@@ -235,6 +271,7 @@ class _EcranLectureState extends State<EcranLecture> {
             ),
           );
         }
+        _calculerBlocs(c);
         final taille = widget.donnees.reglages.taillePolice;
         final vitesse = widget.donnees.reglages.vitesse;
         return Scaffold(
@@ -271,50 +308,39 @@ class _EcranLectureState extends State<EcranLecture> {
                     key: ValueKey(l.id),
                     itemScrollController: _scroll,
                     itemPositionsListener: _positions,
-                    initialScrollIndex: lecteur.index,
-                    initialAlignment: 0.3,
-                    padding: const EdgeInsets.fromLTRB(12, 12, 12, 80),
-                    itemCount: c.phrases.length,
-                    itemBuilder: (ctx, i) {
-                      final active = i == lecteur.index;
-                      final nouvellePage = i == 0 || c.pages[i] != c.pages[i - 1];
+                    initialScrollIndex: lecteur.index < _blocDePhrase.length
+                        ? _blocDePhrase[lecteur.index]
+                        : 0,
+                    initialAlignment: 0.15,
+                    padding: const EdgeInsets.fromLTRB(18, 12, 18, 80),
+                    itemCount: _blocs.length,
+                    itemBuilder: (ctx, b) {
+                      final (debut, fin, titre) = _blocs[b];
+                      final nouvellePage =
+                          b == 0 || c.pages[debut] != c.pages[_blocs[b - 1].$2];
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           if (nouvellePage)
                             Padding(
-                              padding: const EdgeInsets.only(top: 12, bottom: 4, left: 8),
-                              child: Text('— page ${c.pages[i]} —',
+                              padding: const EdgeInsets.only(top: 6, bottom: 2),
+                              child: Text('page ${c.pages[debut]}',
+                                  textAlign: TextAlign.right,
                                   style: const TextStyle(
-                                      color: Colors.white38, fontSize: 12)),
+                                      color: Colors.white30, fontSize: 11)),
                             ),
-                          InkWell(
-                            borderRadius: BorderRadius.circular(6),
-                            onTap: () {
+                          _BlocTexte(
+                            phrases: c.phrases,
+                            debut: debut,
+                            fin: fin,
+                            titre: titre,
+                            active: lecteur.index,
+                            taille: taille,
+                            onTap: (i) {
                               setState(() => _suivre = true);
                               lecteur.lire(i);
                             },
-                            onLongPress: () => _actionsPhrase(i),
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 200),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: active
-                                    ? violet.withValues(alpha: 0.35)
-                                    : Colors.transparent,
-                                border: Border(
-                                    left: BorderSide(
-                                        color: active ? cyan : Colors.transparent,
-                                        width: 3)),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(c.phrases[i],
-                                  style: TextStyle(
-                                      fontSize: taille,
-                                      height: 1.45,
-                                      color: active ? Colors.white : Colors.white70)),
-                            ),
+                            onLongPress: _actionsPhrase,
                           ),
                         ],
                       );
@@ -379,6 +405,97 @@ class _EcranLectureState extends State<EcranLecture> {
           ]),
         );
       },
+    );
+  }
+}
+
+/// Un titre ou un paragraphe, avec la phrase lue surlignée. Toucher une
+/// phrase la lit ; appui long : actions (carnet, copie…).
+class _BlocTexte extends StatefulWidget {
+  final List<String> phrases;
+  final int debut, fin, active;
+  final bool titre;
+  final double taille;
+  final void Function(int) onTap, onLongPress;
+  const _BlocTexte({
+    required this.phrases,
+    required this.debut,
+    required this.fin,
+    required this.titre,
+    required this.active,
+    required this.taille,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  @override
+  State<_BlocTexte> createState() => _BlocTexteState();
+}
+
+class _BlocTexteState extends State<_BlocTexte> {
+  final _cle = GlobalKey();
+  List<int> _debuts = [];
+
+  int _phraseA(Offset position) {
+    final rendu = _cle.currentContext?.findRenderObject();
+    if (rendu is! RenderParagraph) return widget.debut;
+    final decalage = rendu.getPositionForOffset(position).offset;
+    var k = 0;
+    while (k + 1 < _debuts.length && _debuts[k + 1] <= decalage) {
+      k++;
+    }
+    return widget.debut + k;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final spans = <TextSpan>[];
+    _debuts = [];
+    var pos = widget.titre ? 0 : 1; // 1 = alinéa ajouté en tête
+    for (var i = widget.debut; i <= widget.fin; i++) {
+      final t = i == widget.fin ? widget.phrases[i] : '${widget.phrases[i]} ';
+      _debuts.add(pos);
+      pos += t.length;
+      final active = i == widget.active;
+      spans.add(TextSpan(
+        text: t,
+        style: TextStyle(
+          color: active ? Colors.white : Colors.white70,
+          backgroundColor: active ? violet.withValues(alpha: 0.45) : null,
+          decoration: active ? TextDecoration.underline : null,
+          decorationColor: cyan,
+          decorationThickness: 2,
+        ),
+      ));
+    }
+    final style = widget.titre
+        ? TextStyle(
+            fontSize: widget.taille * 1.3,
+            fontWeight: FontWeight.bold,
+            height: 1.3,
+            color: Colors.white)
+        : TextStyle(fontSize: widget.taille, height: 1.5);
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapUp: (d) => widget.onTap(_phraseA(d.localPosition)),
+      onLongPressStart: (d) => widget.onLongPress(_phraseA(d.localPosition)),
+      child: Padding(
+        padding: widget.titre
+            ? const EdgeInsets.only(top: 28, bottom: 14)
+            : const EdgeInsets.only(bottom: 14),
+        child: RichText(
+          key: _cle,
+          textAlign: widget.titre ? TextAlign.center : TextAlign.justify,
+          textScaler: MediaQuery.textScalerOf(context),
+          text: TextSpan(
+            style: style,
+            children: [
+              if (!widget.titre) const TextSpan(text: '\u2003'),
+              ...spans,
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

@@ -1,0 +1,330 @@
+// Reconstruction de la mise en page d'un PDF à partir de la position des
+// lettres : lignes, paragraphes, titres. Retire en-têtes, pieds de page et
+// numéros de page en se fiant à leur POSITION (bandes haute et basse), pour
+// ne jamais toucher au corps du texte.
+//
+// Code en Dart pur (sans Flutter) : testable sur ordinateur.
+
+import 'dart:math';
+
+import 'phrases.dart';
+
+/// Une ligne telle qu'elle apparaît sur la page. Coordonnées en points,
+/// mesurées depuis le HAUT de la page.
+class Ligne {
+  String texte;
+  double gauche, droite, haut, bas;
+  double taille; // hauteur typique des lettres
+  Ligne(this.texte, this.gauche, this.droite, this.haut, this.bas, this.taille);
+  double get milieu => (haut + bas) / 2;
+  @override
+  String toString() => '[$haut-$bas $gauche-$droite t$taille] $texte';
+}
+
+class PageLue {
+  final double largeur, hauteur;
+  final List<Ligne> lignes;
+  PageLue(this.largeur, this.hauteur, this.lignes);
+}
+
+/// Rôle d'une phrase dans le texte.
+class Role {
+  static const normal = 0;
+  static const finParagraphe = 1;
+  static const titre = 2;
+}
+
+class TexteStructure {
+  final List<String> phrases;
+  final List<int> pages; // page (à partir de 1) de chaque phrase
+  final List<int> roles; // Role.*
+  TexteStructure(this.phrases, this.pages, this.roles);
+}
+
+/// Construit les lignes d'une page à partir du texte brut et de la boîte de
+/// chaque caractère (repère PDF : origine en bas à gauche).
+List<Ligne> lignesDepuisCaracteres(String texte, List<List<double>> boites,
+    double hauteurPage) {
+  final lignes = <Ligne>[];
+  final buf = StringBuffer();
+  final hauteurs = <double>[];
+  double g = double.infinity, d = -double.infinity, h = double.infinity, b = -double.infinity;
+  double? ligneBas, dernierG;
+
+  void fermer() {
+    final t = buf.toString().replaceAll(RegExp(r'[ \t ]+'), ' ').trim();
+    if (t.isNotEmpty && g.isFinite) {
+      hauteurs.sort();
+      final taille = hauteurs.isEmpty
+          ? (b - h)
+          : hauteurs[(hauteurs.length * 0.8).floor().clamp(0, hauteurs.length - 1)];
+      lignes.add(Ligne(t, g, d, h, b, taille));
+    }
+    buf.clear();
+    hauteurs.clear();
+    g = double.infinity;
+    d = -double.infinity;
+    h = double.infinity;
+    b = -double.infinity;
+    ligneBas = null;
+    dernierG = null;
+  }
+
+  for (var i = 0; i < texte.length; i++) {
+    final c = texte[i];
+    if (c == '\n' || c == '\r') {
+      fermer();
+      continue;
+    }
+    if (i < boites.length && c.trim().isNotEmpty) {
+      final r = boites[i]; // left, top, right, bottom (repère PDF)
+      final haut = hauteurPage - r[1], bas = hauteurPage - r[3];
+      final hc = bas - haut;
+      if (hc > 0 && hc < hauteurPage / 3) {
+        // Passage à la ligne sans retour explicite : la lettre est nettement
+        // plus bas, ou revient loin à gauche.
+        final ref = hauteurs.isEmpty ? hc : max(hc, hauteurs[hauteurs.length ~/ 2]);
+        if (ligneBas != null &&
+            (bas - ligneBas! > ref * 0.6 ||
+                (dernierG != null && r[0] < dernierG! - ref * 4 && bas - ligneBas! > ref * 0.3))) {
+          fermer();
+        }
+        g = min(g, r[0]);
+        d = max(d, r[2]);
+        h = min(h, haut);
+        b = max(b, bas);
+        ligneBas = ligneBas == null ? bas : max(ligneBas!, bas);
+        dernierG = r[0];
+        if (RegExp(r'[A-Za-zÀ-ÿ0-9]').hasMatch(c)) {
+          hauteurs.add(hc);
+          hauteurs.sort();
+        }
+      }
+    }
+    buf.write(c);
+  }
+  fermer();
+  return _fusionnerMemeLigne(lignes);
+}
+
+/// pdfium coupe parfois une même ligne visuelle en plusieurs morceaux.
+List<Ligne> _fusionnerMemeLigne(List<Ligne> lignes) {
+  final res = <Ligne>[];
+  for (final l in lignes) {
+    if (res.isNotEmpty) {
+      final p = res.last;
+      final tol = max(p.taille, l.taille) * 0.35;
+      if ((p.bas - l.bas).abs() < tol && l.gauche >= p.droite - tol) {
+        p.texte = '${p.texte} ${l.texte}';
+        p.droite = max(p.droite, l.droite);
+        p.haut = min(p.haut, l.haut);
+        p.bas = max(p.bas, l.bas);
+        p.taille = max(p.taille, l.taille);
+        continue;
+      }
+    }
+    res.add(l);
+  }
+  return res;
+}
+
+String _signature(String s) => s
+    .toLowerCase()
+    .replaceAll(RegExp(r'\d+'), '#')
+    .replaceAll(RegExp(r'\b[ivxlc]+\b'), '#')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+final numeroDePage = RegExp(
+    r'^[\s\-–—|•·]*(page|p\.)?\s*[0-9ivxlcIVXLC]{1,6}(\s*(/|sur|of)\s*\d{1,4})?[\s\-–—|•·]*$',
+    caseSensitive: false);
+
+final _motTitre = RegExp(
+    r'^(chapitre|chap\.|partie|livre|tome|prologue|épilogue|epilogue|introduction|conclusion|préface|preface|avant-propos|postface|annexe|interlude|acte|scène)\b',
+    caseSensitive: false);
+
+final _finDePhrase = RegExp(r'[.!?…:;»"”)\]]\s*$');
+
+double _mediane(List<double> v) {
+  if (v.isEmpty) return 0;
+  final s = [...v]..sort();
+  return s[s.length ~/ 2];
+}
+
+class _Bloc {
+  final bool titre;
+  final StringBuffer texte = StringBuffer();
+  final int page;
+  _Bloc(this.titre, this.page);
+}
+
+/// Analyse le livre entier.
+TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
+  // 1. En-têtes et pieds : seulement dans les bandes haute et basse.
+  final candidats = <String, int>{};
+  bool dansBande(Ligne l, PageLue p) =>
+      l.milieu < p.hauteur * 0.09 || l.milieu > p.hauteur * 0.91;
+  for (final p in pages) {
+    final vues = <String>{};
+    for (final l in p.lignes) {
+      if (dansBande(l, p)) vues.add(_signature(l.texte));
+    }
+    for (final s in vues) {
+      candidats[s] = (candidats[s] ?? 0) + 1;
+    }
+  }
+  final seuil = max(2, (pages.length * 0.2).ceil());
+  bool aRetirer(Ligne l, PageLue p) {
+    if (!filtrer || !dansBande(l, p)) return false;
+    if (numeroDePage.hasMatch(l.texte)) return true;
+    return pages.length >= 3 && (candidats[_signature(l.texte)] ?? 0) >= seuil;
+  }
+
+  final corps = [
+    for (final p in pages)
+      [for (final l in p.lignes) if (!aRetirer(l, p)) l]
+  ];
+
+  // 2. Mesures typiques du corps du texte.
+  final tailles = <double>[], interlignes = <double>[];
+  for (final lignes in corps) {
+    for (var i = 0; i < lignes.length; i++) {
+      if (lignes[i].texte.length > 30) tailles.add(lignes[i].taille);
+      if (i > 0) {
+        final ecart = lignes[i].milieu - lignes[i - 1].milieu;
+        if (ecart > 0) interlignes.add(ecart);
+      }
+    }
+  }
+  if (tailles.isEmpty) {
+    for (final lignes in corps) {
+      tailles.addAll(lignes.map((l) => l.taille));
+    }
+  }
+  final tailleCorps = max(_mediane(tailles), 1.0);
+  // Quartile bas : l'écart le plus courant entre deux lignes d'un paragraphe.
+  interlignes.sort();
+  final interligne = max(
+      interlignes.isEmpty ? 0.0 : interlignes[interlignes.length ~/ 4],
+      tailleCorps * 1.1);
+  final margesParParite = <int, double>{};
+
+  // 3. Blocs : titres et paragraphes.
+  final blocs = <_Bloc>[];
+  for (var ip = 0; ip < corps.length; ip++) {
+    final lignes = corps[ip];
+    if (lignes.isEmpty) continue;
+    final gauches = lignes.where((l) => l.texte.length > 15).map((l) => l.gauche).toList();
+    final droites = lignes.where((l) => l.texte.length > 30).map((l) => l.droite).toList()..sort();
+    // Marge gauche : la plus petite position des lignes de texte ; si la page
+    // a trop peu de lignes, on reprend celle d'une page de même parité.
+    final double margeG;
+    if (gauches.length >= 3) {
+      margeG = gauches.reduce(min);
+      margesParParite[ip % 2] = margeG;
+    } else {
+      margeG = margesParParite[ip % 2] ??
+          (gauches.isEmpty ? lignes.map((l) => l.gauche).reduce(min) : gauches.reduce(min));
+    }
+    final margeD = droites.isEmpty
+        ? lignes.map((l) => l.droite).reduce(max)
+        : droites[(droites.length * 0.9).floor().clamp(0, droites.length - 1)];
+
+    for (var i = 0; i < lignes.length; i++) {
+      final l = lignes[i];
+      final prec = i > 0 ? lignes[i - 1] : null;
+      final suiv = i + 1 < lignes.length ? lignes[i + 1] : null;
+      final ecartAvant = prec == null ? interligne * 3 : l.milieu - prec.milieu;
+      final ecartApres = suiv == null ? interligne * 3 : suiv.milieu - l.milieu;
+      final court = l.texte.length <= 90;
+      final sansPoint = !RegExp(r'[.,;:!?…]\s*$').hasMatch(l.texte) ||
+          RegExp(r'^[IVXLC0-9]+\.?$').hasMatch(l.texte);
+
+      final estTitre = court &&
+          !l.texte.startsWith(RegExp(r'[—–-]')) &&
+          (l.taille > tailleCorps * 1.18 ||
+              (_motTitre.hasMatch(l.texte) && l.texte.length < 60) ||
+              (sansPoint &&
+                  ecartAvant > interligne * 1.6 &&
+                  ecartApres > interligne * 1.6 &&
+                  l.texte.length < 70));
+
+      if (estTitre) {
+        // Plusieurs lignes d'un même titre (même taille, rapprochées).
+        if (blocs.isNotEmpty &&
+            blocs.last.titre &&
+            blocs.last.page == ip + 1 &&
+            prec != null &&
+            ecartAvant < interligne * 1.5 &&
+            !_motTitre.hasMatch(l.texte)) {
+          blocs.last.texte.write(' ${l.texte}');
+        } else {
+          blocs.add(_Bloc(true, ip + 1)..texte.write(l.texte));
+        }
+        continue;
+      }
+
+      var nouveau = blocs.isEmpty || blocs.last.titre;
+      if (!nouveau && prec != null) {
+        final ecartFort = ecartAvant > interligne * 1.45;
+        final alinea = l.gauche > margeG + tailleCorps * 0.8 &&
+            l.gauche < margeG + tailleCorps * 6;
+        final precCourte = prec.droite < margeD - tailleCorps * 2.5 &&
+            _finDePhrase.hasMatch(prec.texte);
+        final dialogue = RegExp(r'^[—–«]').hasMatch(l.texte) &&
+            _finDePhrase.hasMatch(prec.texte);
+        final liste = RegExp(r'^([0-9]{1,3}[.)]|[•·▪■●◦☐✓✔]|[-–] )\s*').hasMatch(l.texte);
+        nouveau = ecartFort || alinea || precCourte || dialogue || liste;
+      } else if (!nouveau && prec == null) {
+        // Début de page : on continue le paragraphe de la page précédente,
+        // sauf s'il était fini et que cette ligne commence un alinéa ou un
+        // dialogue.
+        final dernier = blocs.last.texte.toString();
+        final alinea = l.gauche > margeG + tailleCorps * 0.8 &&
+            l.gauche < margeG + tailleCorps * 6;
+        nouveau = _finDePhrase.hasMatch(dernier) &&
+            (alinea || RegExp(r'^[—–«]').hasMatch(l.texte));
+      }
+      if (nouveau) {
+        blocs.add(_Bloc(false, ip + 1)..texte.write(l.texte));
+      } else {
+        _ajouterLigne(blocs.last.texte, l.texte);
+      }
+    }
+  }
+
+  // 4. Phrases.
+  final phrases = <String>[], numPages = <int>[], roles = <int>[];
+  for (final b in blocs) {
+    final t = b.texte.toString().trim();
+    if (t.isEmpty) continue;
+    if (b.titre) {
+      phrases.add(t);
+      numPages.add(b.page);
+      roles.add(Role.titre);
+      continue;
+    }
+    final morceaux = decouperPhrases(t);
+    for (var k = 0; k < morceaux.length; k++) {
+      phrases.add(morceaux[k]);
+      numPages.add(b.page);
+      roles.add(k == morceaux.length - 1 ? Role.finParagraphe : Role.normal);
+    }
+  }
+  return TexteStructure(phrases, numPages, roles);
+}
+
+/// Ajoute une ligne à un paragraphe en réparant les mots coupés en fin de
+/// ligne (« exem- » + « ple » → « exemple »).
+void _ajouterLigne(StringBuffer buf, String ligne) {
+  final s = buf.toString();
+  final coupe = RegExp(r'([a-zà-ÿA-ZÀ-Þ])[-­‐\u0002]$').firstMatch(s);
+  if (coupe != null && RegExp(r'^[a-zà-ÿ]').hasMatch(ligne)) {
+    buf
+      ..clear()
+      ..write(s.substring(0, s.length - 1))
+      ..write(ligne);
+  } else {
+    buf.write(' $ligne');
+  }
+}
