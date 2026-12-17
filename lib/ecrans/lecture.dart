@@ -477,7 +477,7 @@ class _BlocTexteState extends State<_BlocTexte> {
   Widget build(BuildContext context) {
     final spans = <TextSpan>[];
     _debuts = [];
-    var pos = widget.titre || widget.sommaire ? 0 : 1; // 1 = alinéa en tête
+    var pos = 0;
     for (var i = widget.debut; i <= widget.fin; i++) {
       final t = i == widget.fin ? widget.phrases[i] : '${widget.phrases[i]} ';
       _debuts.add(pos);
@@ -520,7 +520,6 @@ class _BlocTexteState extends State<_BlocTexte> {
           text: TextSpan(
             style: style,
             children: [
-              if (!widget.titre && !widget.sommaire) const TextSpan(text: '\u2003'),
               ...spans,
             ],
           ),

@@ -45,6 +45,7 @@ bool estLigneSommaire(String t) =>
 /// Texte affiché pour une entrée de sommaire : sans les points ni le numéro.
 String nettoyerEntreeSommaire(String t) => t
     .replaceAll(RegExp(r'((\.\s?){3,}|…+|_{3,})\s*[0-9IVXLC]{0,4}'), ' ')
+    .replaceAll(RegExp(r'(?<=[a-zà-ÿ)»])\s+[0-9]{1,4}\s*$'), '')
     .replaceAll(RegExp(r'\s{2,}'), ' ')
     .trim();
 
@@ -224,7 +225,20 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
   final interligne = max(
       interlignes.isEmpty ? 0.0 : interlignes[interlignes.length ~/ 4],
       tailleCorps * 1.1);
-  final margesParParite = <int, double>{};
+  // Marges typiques du corps, par parité de page (médiane des pages pleines).
+  final margesTypiques = <int, (double, double)>{};
+  for (final parite in [0, 1]) {
+    final gs = <double>[], ds = <double>[];
+    for (var ip = parite; ip < corps.length; ip += 2) {
+      final g = corps[ip].where((l) => l.texte.length > 15).map((l) => l.gauche).toList();
+      final d = corps[ip].where((l) => l.texte.length > 30).map((l) => l.droite).toList()..sort();
+      if (g.length >= 6 && d.length >= 4) {
+        gs.add(g.reduce(min));
+        ds.add(d[(d.length * 0.9).floor().clamp(0, d.length - 1)]);
+      }
+    }
+    if (gs.isNotEmpty) margesTypiques[parite] = (_mediane(gs), _mediane(ds));
+  }
 
   // 3. Blocs : titres et paragraphes.
   final blocs = <_Bloc>[];
@@ -238,7 +252,9 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
       var entree = StringBuffer();
       final pg = pages[ip];
       for (final l in lignes) {
-        if (!estLigneSommaire(l.texte) && dansBande(l, pg)) continue;
+        final enTete = RegExp(r'^(table des matières|table|sommaire|index)\s*:?$', caseSensitive: false)
+            .hasMatch(l.texte);
+        if (!enTete && !estLigneSommaire(l.texte) && dansBande(l, pg)) continue;
         if (RegExp(r'^(table des matières|table|sommaire|index)\s*:?$', caseSensitive: false)
             .hasMatch(l.texte)) {
           blocs.add(_Bloc(false, ip + 1, sommaire: true)..texte.write(l.texte));
@@ -246,7 +262,9 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
         }
         if (entree.isNotEmpty) entree.write(' ');
         entree.write(l.texte);
-        if (estLigneSommaire(l.texte) || l == lignes.last) {
+        if (estLigneSommaire(l.texte) ||
+            RegExp(r'[a-zà-ÿ)»]\s+[0-9]{1,4}$').hasMatch(l.texte) ||
+            l == lignes.last) {
           final t = nettoyerEntreeSommaire(entree.toString());
           if (t.isNotEmpty) {
             blocs.add(_Bloc(false, ip + 1, sommaire: true)..texte.write(t));
@@ -258,19 +276,18 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
     }
     final gauches = lignes.where((l) => l.texte.length > 15).map((l) => l.gauche).toList();
     final droites = lignes.where((l) => l.texte.length > 30).map((l) => l.droite).toList()..sort();
-    // Marge gauche : la plus petite position des lignes de texte ; si la page
-    // a trop peu de lignes, on reprend celle d'une page de même parité.
-    final double margeG;
-    if (gauches.length >= 3) {
+    // Marges : celles de la page si elle a assez de lignes de texte, sinon
+    // celles des pages ordinaires de même parité (page de titre, signature…).
+    final double margeG, margeD;
+    if (gauches.length >= 6 && droites.length >= 4) {
       margeG = gauches.reduce(min);
-      margesParParite[ip % 2] = margeG;
+      margeD = droites[(droites.length * 0.9).floor().clamp(0, droites.length - 1)];
     } else {
-      margeG = margesParParite[ip % 2] ??
+      final m = margesTypiques[ip % 2] ?? margesTypiques[(ip + 1) % 2];
+      margeG = m?.$1 ??
           (gauches.isEmpty ? lignes.map((l) => l.gauche).reduce(min) : gauches.reduce(min));
+      margeD = m?.$2 ?? lignes.map((l) => l.droite).reduce(max);
     }
-    final margeD = droites.isEmpty
-        ? lignes.map((l) => l.droite).reduce(max)
-        : droites[(droites.length * 0.9).floor().clamp(0, droites.length - 1)];
 
     for (var i = 0; i < lignes.length; i++) {
       final l = lignes[i];
@@ -299,7 +316,11 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
           ecartApres > interligne * 1.4 &&
           sansPoint &&
           l.texte.length < 160;
-      final estTitre = !suite && (sousTitre || (centree &&
+      // Aligné à droite (signature, date, lieu) : jamais un titre.
+      final aDroite = l.gauche > margeG + tailleCorps * 4 &&
+          l.droite > margeD - tailleCorps * 1.2 &&
+          ((l.gauche - margeG) - (margeD - l.droite)) > tailleCorps * 3;
+      final estTitre = !suite && !aDroite && (sousTitre || (centree &&
               sansPoint &&
               l.texte.length < 120 &&
               !l.texte.startsWith(RegExp(r'[—–-]'))) ||
@@ -337,7 +358,7 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
         final dialogue = RegExp(r'^[—–«]').hasMatch(l.texte) &&
             _finDePhrase.hasMatch(prec.texte);
         final liste = RegExp(r'^([0-9]{1,3}[.)]|[•·▪■●◦☐✓✔]|[-–] )\s*').hasMatch(l.texte);
-        nouveau = ecartFort || alinea || precCourte || dialogue || liste;
+        nouveau = ecartFort || alinea || precCourte || dialogue || liste || aDroite;
       } else if (!nouveau && prec == null) {
         // Début de page : on continue le paragraphe de la page précédente,
         // sauf s'il était fini et que cette ligne commence un alinéa ou un
