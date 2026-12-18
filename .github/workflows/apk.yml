@@ -144,7 +144,7 @@ jobs:
           ls -la
           cd "$GITHUB_WORKSPACE"
           mkdir -p preuves
-          for f in test-telephone/captures/*.png; do cp "$f" "preuves/test-$(basename "$f")"; done
+          for f in test-telephone/captures/*.png; do [ -f "$f" ] && cp "$f" "preuves/test-$(basename "$f")"; done; true
           cp test-telephone/build/integration_response_data.json preuves/test-rapport.json || true
           grep "MORAVOX-TEST" test-telephone/drive.log | sed 's/.*MORAVOX-TEST //' > preuves/test-resultats.txt || true
           ls preuves

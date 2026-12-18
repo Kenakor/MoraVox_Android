@@ -227,6 +227,7 @@ void main() {
     await lecteur.arreter();
 
     rapport['journal'] = journal;
-    binding.reportData = rapport;
+    // Garder les captures déjà rangées dans reportData par takeScreenshot.
+    binding.reportData = {...?binding.reportData, ...rapport};
   });
 }
