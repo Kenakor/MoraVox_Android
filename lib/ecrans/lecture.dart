@@ -27,6 +27,8 @@ class _EcranLectureState extends State<EcranLecture> {
   int _dernierIndexSuivi = -1;
   String? _livreAffiche;
   bool _suivre = true;
+  /// Phrase choisie d'un toucher : la lecture partira d'ici.
+  int? _selection;
 
   // Blocs affichés : un titre ou un paragraphe (plage de phrases).
   List<(int, int, bool)> _blocs = [];
@@ -123,6 +125,40 @@ class _EcranLectureState extends State<EcranLecture> {
     return i;
   }
 
+  /// Toucher une phrase la choisit (surlignée en cyan) sans couper la
+  /// lecture en cours ; « Lire d'ici » ou ▶ lance la voix depuis elle.
+  void _choisir(int i, {bool defiler = false}) {
+    HapticFeedback.selectionClick();
+    // La vue ne suit plus la voix, pour ne pas emporter le passage choisi.
+    setState(() {
+      _selection = i;
+      _suivre = false;
+    });
+    if (defiler && i < _blocDePhrase.length && _scroll.isAttached) {
+      _scroll.scrollTo(
+          index: _blocDePhrase[i], alignment: 0.15, duration: const Duration(milliseconds: 350));
+    }
+  }
+
+  void _lireSelection() {
+    final i = _selection;
+    if (i == null) return;
+    setState(() {
+      _selection = null;
+      _suivre = true;
+      _dernierIndexSuivi = -1;
+    });
+    lecteur.lire(i);
+  }
+
+  void _boutonLecture() {
+    if (_selection != null) {
+      _lireSelection();
+    } else {
+      lecteur.basculer();
+    }
+  }
+
   Future<void> _actionsPhrase(int i) async {
     final c = lecteur.contenu!;
     final l = lecteur.livre!;
@@ -176,8 +212,8 @@ class _EcranLectureState extends State<EcranLecture> {
         );
     switch (choix) {
       case 'lire':
-        setState(() => _suivre = true);
-        lecteur.lire(i);
+        setState(() => _selection = i);
+        _lireSelection();
       case 'signet':
         await widget.donnees.ajouterNote(nouvelle(TypeNote.signet,
             phrase.length > 140 ? '${phrase.substring(0, 140)}…' : phrase));
@@ -257,12 +293,7 @@ class _EcranLectureState extends State<EcranLecture> {
     if (page == null) return;
     var i = c.pages.indexWhere((p) => p >= page);
     if (i < 0) i = c.phrases.length - 1;
-    setState(() => _suivre = true);
-    if (lecteur.enLecture) {
-      lecteur.lire(i);
-    } else {
-      lecteur.placer(i);
-    }
+    _choisir(i, defiler: true);
   }
 
   @override
@@ -360,10 +391,8 @@ class _EcranLectureState extends State<EcranLecture> {
                             active: lecteur.index,
                             taille: taille,
                             sommaire: c.roles.length > debut && c.roles[debut] == 3,
-                            onTap: (i) {
-                              setState(() => _suivre = true);
-                              lecteur.lire(_cibleDuSommaire(c, i));
-                            },
+                            selection: _selection,
+                            onTap: (i) => _choisir(_cibleDuSommaire(c, i), defiler: c.roles.length > i && c.roles[i] == 3),
                             onLongPress: _actionsPhrase,
                           ),
                         ],
@@ -371,7 +400,50 @@ class _EcranLectureState extends State<EcranLecture> {
                     },
                   ),
                 ),
-                if (!_suivre)
+                if (_selection != null && _selection! < c.phrases.length)
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 12,
+                    child: Material(
+                      key: const Key('barre-selection'),
+                      color: P.carte,
+                      elevation: 6,
+                      borderRadius: BorderRadius.circular(16),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
+                        child: Row(children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text('Passage choisi · page ${c.pages[_selection!]}',
+                                    style: TextStyle(fontSize: 11, color: P.t54)),
+                                Text('« ${c.phrases[_selection!]} »',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 13, color: P.t)),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            key: const Key('lire-ici'),
+                            onPressed: lecteur.moteurPret ? _lireSelection : null,
+                            icon: const Icon(Icons.play_arrow),
+                            label: const Text("Lire d'ici"),
+                          ),
+                          IconButton(
+                            tooltip: 'Annuler',
+                            onPressed: () => setState(() => _selection = null),
+                            icon: const Icon(Icons.close),
+                          ),
+                        ]),
+                      ),
+                    ),
+                  ),
+                if (!_suivre && _selection == null)
                   Positioned(
                     right: 16,
                     bottom: 16,
@@ -404,9 +476,10 @@ class _EcranLectureState extends State<EcranLecture> {
                       icon: const Icon(Icons.skip_previous),
                     ),
                     IconButton.filled(
+                      key: const Key('bouton-lecture'),
                       iconSize: 40,
-                      onPressed: lecteur.moteurPret ? lecteur.basculer : null,
-                      icon: Icon(lecteur.enLecture ? Icons.pause : Icons.play_arrow),
+                      onPressed: lecteur.moteurPret ? _boutonLecture : null,
+                      icon: Icon(lecteur.enLecture && _selection == null ? Icons.pause : Icons.play_arrow),
                     ),
                     IconButton(
                       tooltip: 'Phrase suivante',
@@ -438,6 +511,7 @@ class _EcranLectureState extends State<EcranLecture> {
 class _BlocTexte extends StatefulWidget {
   final List<String> phrases;
   final int debut, fin, active;
+  final int? selection;
   final bool titre;
   final bool sommaire;
   final double taille;
@@ -449,6 +523,7 @@ class _BlocTexte extends StatefulWidget {
     required this.titre,
     this.sommaire = false,
     required this.active,
+    this.selection,
     required this.taille,
     required this.onTap,
     required this.onLongPress,
@@ -462,10 +537,11 @@ class _BlocTexteState extends State<_BlocTexte> {
   final _cle = GlobalKey();
   List<int> _debuts = [];
 
-  int _phraseA(Offset position) {
+  /// Phrase sous le doigt ([global] : position à l'écran).
+  int _phraseA(Offset global) {
     final rendu = _cle.currentContext?.findRenderObject();
     if (rendu is! RenderParagraph) return widget.debut;
-    final decalage = rendu.getPositionForOffset(position).offset;
+    final decalage = rendu.getPositionForOffset(rendu.globalToLocal(global)).offset;
     var k = 0;
     while (k + 1 < _debuts.length && _debuts[k + 1] <= decalage) {
       k++;
@@ -483,11 +559,16 @@ class _BlocTexteState extends State<_BlocTexte> {
       _debuts.add(pos);
       pos += t.length;
       final active = i == widget.active;
+      final choisie = i == widget.selection;
       spans.add(TextSpan(
         text: t,
         style: TextStyle(
-          color: active ? P.t : P.t70,
-          backgroundColor: active ? violet.withValues(alpha: 0.45) : null,
+          color: active || choisie ? P.t : P.t70,
+          backgroundColor: choisie
+              ? P.cyan.withValues(alpha: 0.30)
+              : active
+                  ? violet.withValues(alpha: 0.45)
+                  : null,
           decoration: active ? TextDecoration.underline : null,
           decorationColor: P.cyan,
           decorationThickness: 2,
@@ -505,8 +586,8 @@ class _BlocTexteState extends State<_BlocTexte> {
         : TextStyle(fontSize: widget.taille, height: 1.5);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onTapUp: (d) => widget.onTap(_phraseA(d.localPosition)),
-      onLongPressStart: (d) => widget.onLongPress(_phraseA(d.localPosition)),
+      onTapUp: (d) => widget.onTap(_phraseA(d.globalPosition)),
+      onLongPressStart: (d) => widget.onLongPress(_phraseA(d.globalPosition)),
       child: Padding(
         padding: widget.titre
             ? const EdgeInsets.only(top: 28, bottom: 14)

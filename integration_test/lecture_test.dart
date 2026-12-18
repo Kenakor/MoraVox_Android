@@ -1,0 +1,228 @@
+// Test de bout en bout sur un vrai Android (émulateur) : vraie voix Siwis,
+// vrai lecteur audio. On choisit des passages au doigt et on vérifie que la
+// voix part exactement de la phrase touchée, puis avance sans sauter.
+import 'dart:io';
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:moravox/donnees.dart';
+import 'package:moravox/import_pdf.dart';
+import 'package:moravox/lecteur.dart';
+import 'package:moravox/main.dart';
+import 'package:path/path.dart' as p;
+
+import 'pdf_de_test.dart';
+
+final rapport = <String, Object>{};
+final journal = <String>[];
+void note(String t) {
+  journal.add(t);
+  // ignore: avoid_print
+  print('MORAVOX-TEST $t');
+}
+
+void main() {
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+
+  Future<void> capture(WidgetTester t, String nom) async {
+    if (Platform.isAndroid) await binding.convertFlutterSurfaceToImage();
+    await t.pumpAndSettle();
+    await binding.takeScreenshot(nom);
+  }
+
+  Future<void> attendre(WidgetTester t, bool Function() ok, String quoi,
+      {int secondes = 90}) async {
+    final fin = DateTime.now().add(Duration(seconds: secondes));
+    while (!ok()) {
+      if (DateTime.now().isAfter(fin)) fail('Délai dépassé : $quoi');
+      await t.pump(const Duration(milliseconds: 200));
+    }
+  }
+
+  /// Ferme l'annonce d'un trophée si elle s'est affichée.
+  Future<void> fermerDialogues(WidgetTester t) async {
+    await t.pump(const Duration(milliseconds: 100));
+    while (find.text('Super !').evaluate().isNotEmpty) {
+      await t.tap(find.text('Super !').first);
+      await t.pumpAndSettle();
+      note('Annonce de trophée fermée');
+    }
+  }
+
+  Future<void> toucher(WidgetTester t, Finder f) async {
+    await fermerDialogues(t);
+    await t.tap(f);
+    await t.pump(const Duration(milliseconds: 300));
+  }
+
+  /// Fait défiler jusqu'à voir la phrase [i] puis la touche.
+  Future<void> toucherPhrase(WidgetTester t, ContenuLivre c, int i) async {
+    await fermerDialogues(t);
+    final cible = c.phrases[i];
+    for (var essai = 0; essai < 40; essai++) {
+      for (final e in find.byType(RichText).evaluate()) {
+        final rendu = e.renderObject! as RenderParagraph;
+        final texte = rendu.text.toPlainText();
+        final debut = texte.indexOf(cible);
+        if (debut < 0) continue;
+        final boites = rendu.getBoxesForSelection(
+            TextSelection(baseOffset: debut, extentOffset: debut + cible.length));
+        final pos = rendu.localToGlobal(boites.first.toRect().center);
+        final hauteur = t.view.physicalSize.height / t.view.devicePixelRatio;
+        if (pos.dy > 110 && pos.dy < hauteur - 320) {
+          await t.tapAt(pos);
+          await t.pumpAndSettle();
+          return;
+        }
+        // Visible mais mal placée : on la ramène vers le haut de l'écran.
+        await t.drag(find.byType(Scrollable).first, Offset(0, pos.dy < 110 ? 200 : -200));
+        await t.pumpAndSettle();
+        break;
+      }
+      final visibles = find.byType(RichText).evaluate().map((e) =>
+          (e.renderObject! as RenderParagraph).text.toPlainText());
+      if (!visibles.any((v) => v.contains(cible))) {
+        // Pas encore affichée : défiler dans le bon sens.
+        final premier = RegExp(r'Phrase (\d+),').firstMatch(visibles.join(' '));
+        final mCible = RegExp(r'Phrase (\d+),').firstMatch(cible);
+        // Titres et sommaire : on remonte vers le début du livre.
+        final versLeBas = mCible != null &&
+            (premier == null || int.parse(premier.group(1)!) < int.parse(mCible.group(1)!));
+        await t.drag(find.byType(Scrollable).first, Offset(0, versLeBas ? -300 : 300));
+        await t.pumpAndSettle();
+      }
+    }
+    fail('Phrase $i introuvable à l\'écran');
+  }
+
+  int indexDe(ContenuLivre c, int n) =>
+      c.phrases.indexWhere((s) => s.startsWith('Phrase $n,'));
+
+  /// Suit la voix pendant [secondes] et vérifie qu'elle avance phrase par
+  /// phrase à partir de [depart], sans retour en arrière ni saut.
+  Future<List<int>> ecouter(WidgetTester t, Lecteur l, int depart, int secondes) async {
+    final vues = <int>[l.index];
+    void suivre() {
+      if (vues.last != l.index) vues.add(l.index);
+    }
+
+    l.addListener(suivre);
+    final fin = DateTime.now().add(Duration(seconds: secondes));
+    while (DateTime.now().isBefore(fin)) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    l.removeListener(suivre);
+    expect(vues.first, depart, reason: 'la voix doit partir de la phrase choisie');
+    for (var k = 1; k < vues.length; k++) {
+      expect(vues[k], vues[k - 1] + 1, reason: 'phrases lues : $vues');
+    }
+    return vues;
+  }
+
+  testWidgets('choisir un passage et lire depuis lui', (t) async {
+    final (donnees, lecteur) = await demarrer();
+    for (final l in [...donnees.livres]) {
+      await donnees.supprimerLivre(l);
+    }
+    final pdf = File(p.join(Directory.systemTemp.path, 'Le voyage z-lib.org.pdf'));
+    await pdf.writeAsBytes(livrePdfDeTest());
+    final livre = await importerPdf(donnees, pdf.path, p.basename(pdf.path), progression: (_, _) {});
+    note('Livre importé : « ${livre.titre} », ${livre.nbPhrases} phrases, ${livre.nbPages} pages');
+    expect(livre.titre, 'Le voyage');
+    await lecteur.ouvrirLivre(livre);
+    final c = lecteur.contenu!;
+    expect(c.roles.where((r) => r == 3).length, nbChapitres + 1, reason: 'sommaire');
+    expect(c.roles.where((r) => r == 2).length, nbChapitres, reason: 'titres');
+
+    await t.pumpWidget(MoraVoxApp(donnees: donnees, lecteur: lecteur));
+    await t.pumpAndSettle();
+    await fermerDialogues(t);
+    await t.tap(find.byIcon(Icons.headphones_outlined).first);
+    await t.pumpAndSettle();
+    await attendre(t, () => lecteur.moteurPret, 'chargement de la voix', secondes: 180);
+    note('Voix prête');
+    await capture(t, '1-lecture-ouverte');
+
+    // 1. Toucher la phrase 18 (milieu du chapitre 2) puis « Lire d'ici ».
+    final i18 = indexDe(c, 18);
+    await toucherPhrase(t, c, i18);
+    expect(find.byKey(const Key('barre-selection')), findsOneWidget);
+    expect(lecteur.enLecture, isFalse, reason: 'toucher ne lance pas la voix tout seul');
+    await capture(t, '2-phrase-18-choisie');
+    await toucher(t, find.byKey(const Key('lire-ici')));
+    await attendre(t, () => lecteur.enLecture && !lecteur.enPreparation, 'début de la voix');
+    expect(lecteur.fileAudio.first, i18, reason: 'première phrase envoyée au haut-parleur');
+    final lues1 = await ecouter(t, lecteur, i18, 12);
+    note('Toucher phrase 18 → lues : ${lues1.map((i) => c.phrases[i].split(',').first).toList()}');
+    rapport['passage1'] = lues1;
+    await capture(t, '3-lecture-depuis-18');
+
+    // 2. Pendant la lecture, choisir la phrase 5 (plus haut) : la voix
+    //    continue jusqu'à « Lire d'ici », puis repart de la 5.
+    final i5 = indexDe(c, 5);
+    await toucherPhrase(t, c, i5);
+    final avant = lecteur.index;
+    await t.pump(const Duration(seconds: 2));
+    expect(lecteur.index, greaterThanOrEqualTo(avant), reason: 'un toucher ne coupe pas la voix');
+    expect(lecteur.index > i18 - 1, isTrue);
+    await capture(t, '4-phrase-5-choisie-pendant-lecture');
+    await toucher(t, find.byKey(const Key('lire-ici')));
+    await attendre(t, () => lecteur.index == i5 && lecteur.enLecture && !lecteur.enPreparation,
+        'reprise à la phrase 5');
+    expect(lecteur.fileAudio.first, i5);
+    final lues2 = await ecouter(t, lecteur, i5, 10);
+    note('Toucher phrase 5 pendant la lecture → lues : ${lues2.map((i) => c.phrases[i].split(',').first).toList()}');
+    rapport['passage2'] = lues2;
+
+    // 3. Changements rapides : trois choix en une seconde, seul le dernier compte.
+    for (final n in [30, 9, 41]) {
+      lecteur.lire(indexDe(c, n));
+      await t.pump(const Duration(milliseconds: 300));
+    }
+    final i41 = indexDe(c, 41);
+    await attendre(t, () => lecteur.enLecture && !lecteur.enPreparation && lecteur.fileAudio.isNotEmpty,
+        'lecture après choix rapides');
+    expect(lecteur.fileAudio.first, i41, reason: 'file : ${lecteur.fileAudio}');
+    final lues3 = await ecouter(t, lecteur, i41, 8);
+    note('Choix rapides 30 → 9 → 41 → lues : ${lues3.map((i) => c.phrases[i].split(',').first).toList()}');
+    rapport['rapides'] = lues3;
+
+    // 4. Pause puis ▶ : reprend à la même phrase.
+    await toucher(t, find.byKey(const Key('bouton-lecture')));
+    await t.pumpAndSettle();
+    final enPause = lecteur.index;
+    expect(lecteur.enLecture, isFalse);
+    await t.pump(const Duration(seconds: 2));
+    await toucher(t, find.byKey(const Key('bouton-lecture')));
+    await attendre(t, () => lecteur.enLecture && !lecteur.enPreparation, 'reprise après pause');
+    expect(lecteur.fileAudio.first, enPause);
+    note('Pause sur ${c.phrases[enPause].split(',').first} → reprise au même endroit');
+
+    // 5. Sommaire : toucher « Chapitre 3 » choisit le titre du chapitre 3.
+    await toucher(t, find.byKey(const Key('bouton-lecture')));
+    await t.pumpAndSettle();
+    final entree = c.phrases.indexWhere((s) => s.startsWith('Chapitre 3'));
+    expect(c.roles[entree], 3);
+    // Remonter tout en haut pour toucher l'entrée du sommaire (pas le titre).
+    for (var k = 0; k < 15; k++) {
+      await t.drag(find.byType(Scrollable).first, const Offset(0, 400));
+      await t.pumpAndSettle();
+    }
+    await toucherPhrase(t, c, entree);
+    await capture(t, '5-sommaire-chapitre-3');
+    await toucher(t, find.byKey(const Key('lire-ici')));
+    await attendre(t, () => lecteur.enLecture && !lecteur.enPreparation, 'lecture du chapitre 3');
+    final titre3 = lecteur.fileAudio.first;
+    expect(c.roles[titre3], 2, reason: 'doit lire le titre du chapitre, pas le sommaire');
+    expect(c.phrases[titre3], startsWith('Chapitre 3'));
+    final lues5 = await ecouter(t, lecteur, titre3, 8);
+    note('Sommaire « Chapitre 3 » → lues : ${lues5.map((i) => c.phrases[i].split(',').first).toList()}');
+    await capture(t, '6-lecture-chapitre-3');
+    await lecteur.arreter();
+
+    rapport['journal'] = journal;
+    binding.reportData = rapport;
+  });
+}

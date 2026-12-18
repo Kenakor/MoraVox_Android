@@ -15,6 +15,12 @@ import 'trophees.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final (donnees, lecteur) = await demarrer();
+  runApp(MoraVoxApp(donnees: donnees, lecteur: lecteur));
+}
+
+/// Prépare les données et la voix (utilisé aussi par les tests sur téléphone).
+Future<(Donnees, Lecteur)> demarrer() async {
   await JustAudioBackground.init(
     androidNotificationChannelId: 'com.moravox.pdf.lecture',
     androidNotificationChannelName: 'Lecture MoraVox',
@@ -33,7 +39,7 @@ Future<void> main() async {
       await lecteur.ouvrirLivre(dernier.first);
     } catch (_) {}
   }
-  runApp(MoraVoxApp(donnees: donnees, lecteur: lecteur));
+  return (donnees, lecteur);
 }
 
 class MoraVoxApp extends StatefulWidget {

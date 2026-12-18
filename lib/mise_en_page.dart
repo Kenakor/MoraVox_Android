@@ -43,11 +43,15 @@ bool estLigneSommaire(String t) =>
     pointsDeConduite.hasMatch(t) || _entreeSommaire.hasMatch(t);
 
 /// Texte affiché pour une entrée de sommaire : sans les points ni le numéro.
-String nettoyerEntreeSommaire(String t) => t
-    .replaceAll(RegExp(r'((\.\s?){3,}|…+|_{3,})\s*[0-9IVXLC]{0,4}'), ' ')
-    .replaceAll(RegExp(r'(?<=[a-zà-ÿ)»])\s+[0-9]{1,4}\s*$'), '')
-    .replaceAll(RegExp(r'\s{2,}'), ' ')
-    .trim();
+String nettoyerEntreeSommaire(String t) {
+  final points = RegExp(r'((\.\s?){3,}|…+|_{3,})\s*[0-9IVXLC]{0,4}');
+  // Sans points de conduite, le numéro de page suit directement le titre.
+  // Avec, le nombre restant appartient au titre (« numéro 1 ..... 2 »).
+  final r = points.hasMatch(t)
+      ? t.replaceAll(points, ' ')
+      : t.replaceAll(RegExp(r'(?<=[a-zà-ÿ)»])\s+[0-9]{1,4}\s*$'), '');
+  return r.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+}
 
 class TexteStructure {
   final List<String> phrases;

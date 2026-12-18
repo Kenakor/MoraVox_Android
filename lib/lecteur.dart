@@ -111,21 +111,32 @@ class Lecteur extends ChangeNotifier {
   Future<void> lire(int depuis) async {
     if (contenu == null || !moteurPret) return;
     final s = ++_session;
-    index = depuis.clamp(0, nbPhrases - 1);
+    final cible = depuis.clamp(0, nbPhrases - 1);
+    index = cible;
     enLecture = true;
     enPreparation = true;
-    notifyListeners();
-    await _player.stop();
-    await _player.clearAudioSources();
-    if (s != _session) return;
-    _supprimerFichiers(0, _fichiers.length);
+    // On oublie l'ancienne file AVANT d'arrêter le lecteur audio : sinon ses
+    // derniers événements ramènent la position sur l'ancien passage.
+    final anciens = List<String>.of(_fichiers);
     _indices.clear();
     _fichiers.clear();
     _nettoyeJusqua = 0;
     _reprendreA = null;
-    _prochaine = index;
+    _prochaine = cible;
+    notifyListeners();
+    await _player.stop();
+    await _player.clearAudioSources();
+    for (final f in anciens) {
+      _supprimer(f);
+    }
+    if (s != _session) return;
+    index = cible;
+    _pompeSession = null;
     _pomper(s);
   }
+
+  /// Phrases réellement envoyées au lecteur audio (pour les tests).
+  List<int> get fileAudio => List.unmodifiable(_indices);
 
   void pause() {
     enLecture = false;
@@ -239,7 +250,7 @@ class Lecteur extends ChangeNotifier {
   }
 
   void _surChangementElement(int? i) {
-    if (i == null || i >= _indices.length) return;
+    if (i == null || i >= _indices.length || !enLecture) return;
     index = _indices[i];
     enPreparation = false;
     if (livre != null) donnees.memoriserPosition(livre!, index);
