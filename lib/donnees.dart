@@ -18,6 +18,7 @@ class Livre {
   int formatImport; // 2 = titres et paragraphes reconnus
   int position; // index de la phrase où reprendre
   DateTime? derniereLecture;
+  DateTime? termineLe;
 
   Livre({
     required this.id,
@@ -29,6 +30,7 @@ class Livre {
     this.position = 0,
     this.derniereLecture,
     this.formatImport = 2,
+    this.termineLe,
   });
 
   double get progression => nbPhrases == 0 ? 0 : position / nbPhrases;
@@ -42,6 +44,7 @@ class Livre {
         'nbPhrases': nbPhrases,
         'position': position,
         'formatImport': formatImport,
+        'termineLe': termineLe?.toIso8601String(),
         'derniereLecture': derniereLecture?.toIso8601String(),
       };
 
@@ -54,6 +57,7 @@ class Livre {
         nbPhrases: j['nbPhrases'],
         position: j['position'] ?? 0,
         formatImport: j['formatImport'] ?? 1,
+        termineLe: j['termineLe'] == null ? null : DateTime.parse(j['termineLe']),
         derniereLecture: j['derniereLecture'] == null
             ? null
             : DateTime.parse(j['derniereLecture']),
@@ -148,6 +152,9 @@ class Donnees extends ChangeNotifier {
   List<Livre> livres = [];
   List<Note> carnet = [];
   Reglages reglages = Reglages();
+  /// Secondes d'écoute par jour (« 2026-12-18 » → 1260).
+  Map<String, int> ecoute = {};
+  int objectifAnnuel = 12;
 
   Directory get dossierLivres => Directory(p.join(_dossier.path, 'livres'));
 
@@ -160,6 +167,11 @@ class Donnees extends ChangeNotifier {
     carnet = (await _lire('carnet.json') as List? ?? [])
         .map((e) => Note.fromJson(e))
         .toList();
+    final st = await _lire('stats.json');
+    if (st is Map) {
+      ecoute = (st['ecoute'] as Map? ?? {}).map((k, v) => MapEntry('$k', (v as num).toInt()));
+      objectifAnnuel = (st['objectifAnnuel'] as num?)?.toInt() ?? 12;
+    }
     final r = await _lire('reglages.json');
     if (r is Map<String, dynamic>) reglages = Reglages.fromJson(r);
     notifyListeners();
@@ -198,6 +210,68 @@ class Donnees extends ChangeNotifier {
   }
 
   void rafraichir() => notifyListeners();
+
+  // ── Statistiques ──
+  static String jour(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  Future<void> sauverStats() async {
+    await _ecrire('stats.json', {'ecoute': ecoute, 'objectifAnnuel': objectifAnnuel});
+    notifyListeners();
+  }
+
+  DateTime _derniereSauvegardeStats = DateTime(2000);
+  void ajouterEcoute(int secondes) {
+    final j = jour(DateTime.now());
+    ecoute[j] = (ecoute[j] ?? 0) + secondes;
+    if (DateTime.now().difference(_derniereSauvegardeStats).inSeconds >= 30) {
+      _derniereSauvegardeStats = DateTime.now();
+      sauverStats();
+    } else {
+      notifyListeners();
+    }
+  }
+
+  /// Un jour compte dans la série à partir d'une minute d'écoute.
+  bool jourActif(DateTime d) => (ecoute[jour(d)] ?? 0) >= 60;
+
+  int get serie {
+    var d = DateTime.now();
+    if (!jourActif(d)) d = d.subtract(const Duration(days: 1));
+    var n = 0;
+    while (jourActif(d)) {
+      n++;
+      d = d.subtract(const Duration(days: 1));
+    }
+    return n;
+  }
+
+  int get record {
+    final jours = ecoute.entries.where((e) => e.value >= 60).map((e) => DateTime.parse(e.key)).toList()..sort();
+    var best = 0, cur = 0;
+    DateTime? prec;
+    for (final d in jours) {
+      cur = (prec != null && d.difference(prec).inHours.round() == 24) ? cur + 1 : 1;
+      if (cur > best) best = cur;
+      prec = d;
+    }
+    return best;
+  }
+
+  int secondesDepuis(DateTime debut) => ecoute.entries
+      .where((e) => !DateTime.parse(e.key).isBefore(DateTime(debut.year, debut.month, debut.day)))
+      .fold(0, (a, e) => a + e.value);
+
+  int get secondesTotal => ecoute.values.fold(0, (a, b) => a + b);
+
+  int livresTerminesEn(int annee) =>
+      livres.where((l) => l.termineLe?.year == annee).length;
+
+  Future<void> marquerTermine(Livre l) async {
+    if (l.termineLe != null) return;
+    l.termineLe = DateTime.now();
+    await sauverLivres();
+  }
 
   // ── Livres ──
   Future<void> ajouterLivre(Livre livre, ContenuLivre contenu) async {

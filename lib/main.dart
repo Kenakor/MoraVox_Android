@@ -4,6 +4,7 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'donnees.dart';
+import 'ecrans/accueil.dart';
 import 'ecrans/bibliotheque.dart';
 import 'ecrans/carnet.dart';
 import 'ecrans/lecture.dart';
@@ -60,7 +61,7 @@ class Accueil extends StatefulWidget {
 }
 
 class _AccueilState extends State<Accueil> {
-  late int _onglet = widget.lecteur.livre == null ? 0 : 1;
+  int _onglet = 0;
 
   void _aller(int i) => setState(() => _onglet = i);
 
@@ -72,9 +73,10 @@ class _AccueilState extends State<Accueil> {
       body: IndexedStack(
         index: _onglet,
         children: [
-          EcranBibliotheque(donnees: d, lecteur: l, allerALecture: () => _aller(1)),
-          EcranLecture(donnees: d, lecteur: l, allerABibliotheque: () => _aller(0)),
-          EcranCarnet(donnees: d, lecteur: l, allerALecture: () => _aller(1)),
+          EcranAccueil(donnees: d, lecteur: l, aller: _aller),
+          EcranBibliotheque(donnees: d, lecteur: l, allerALecture: () => _aller(2)),
+          EcranLecture(donnees: d, lecteur: l, allerABibliotheque: () => _aller(1)),
+          EcranCarnet(donnees: d, lecteur: l, allerALecture: () => _aller(2)),
           EcranReglages(donnees: d, lecteur: l),
         ],
       ),
@@ -82,7 +84,12 @@ class _AccueilState extends State<Accueil> {
         selectedIndex: _onglet,
         onDestinationSelected: _aller,
         indicatorColor: violet.withValues(alpha: 0.4),
+        labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
         destinations: const [
+          NavigationDestination(
+              icon: Icon(Icons.home_outlined),
+              selectedIcon: Icon(Icons.home),
+              label: 'Accueil'),
           NavigationDestination(
               icon: Icon(Icons.library_books_outlined),
               selectedIcon: Icon(Icons.library_books),

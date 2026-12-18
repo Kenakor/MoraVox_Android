@@ -1,10 +1,10 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../donnees.dart';
 import '../import_pdf.dart';
 import '../lecteur.dart';
 import '../theme.dart';
+import 'commun.dart';
 
 class EcranBibliotheque extends StatefulWidget {
   final Donnees donnees;
@@ -23,59 +23,7 @@ class EcranBibliotheque extends StatefulWidget {
 class _EcranBibliothequeState extends State<EcranBibliotheque> {
   String _recherche = '';
 
-  Future<void> _importer() async {
-    final fichiers = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['pdf'],
-    );
-    if (fichiers.isEmpty || fichiers.first.path == null || !mounted) return;
-    final f = fichiers.first;
-
-    final avancement = ValueNotifier<String>('Ouverture du PDF…');
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Import en cours'),
-        content: Row(children: [
-          const CircularProgressIndicator(),
-          const SizedBox(width: 20),
-          Expanded(
-            child: ValueListenableBuilder<String>(
-                valueListenable: avancement, builder: (_, v, _) => Text(v)),
-          ),
-        ]),
-      ),
-    );
-    String? erreur;
-    Livre? livre;
-    try {
-      livre = await importerPdf(widget.donnees, f.path!, f.name,
-          progression: (pg, total) =>
-              avancement.value = 'Lecture du texte : page $pg sur $total');
-    } catch (e) {
-      erreur = e is ErreurImport ? e.message : 'Import impossible : $e';
-    }
-    if (!mounted) return;
-    Navigator.of(context).pop();
-    if (erreur != null) {
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Ce livre ne peut pas être lu'),
-          content: Text(erreur!),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(ctx), child: const Text('OK'))
-          ],
-        ),
-      );
-    } else if (livre != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(
-              '« ${livre.titre} » ajouté : ${livre.nbPages} pages, ${livre.nbPhrases} phrases.')));
-    }
-  }
+  Future<void> _importer() => lancerImport(context, widget.donnees);
 
   Future<void> _reimporter(Livre l) async {
     final avancement = ValueNotifier<String>('Ouverture du PDF…');
@@ -274,7 +222,7 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
                       child: ListTile(
                         contentPadding: const EdgeInsets.symmetric(
                             horizontal: 16, vertical: 6),
-                        leading: const Icon(Icons.menu_book, color: violet, size: 32),
+                        leading: Couverture(livre: l, largeur: 44),
                         title: Text(l.titre,
                             maxLines: 2, overflow: TextOverflow.ellipsis),
                         subtitle: Column(

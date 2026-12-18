@@ -39,7 +39,15 @@ class Lecteur extends ChangeNotifier {
   int _nettoyeJusqua = 0;
   int? _reprendreA; // élément où reprendre après une attente de calcul
 
+  Timer? _compteur;
+
   Future<void> init() async {
+    // Temps d'écoute : compté toutes les 10 s tant que la voix joue.
+    _compteur = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (_player.playing && _player.processingState == ProcessingState.ready) {
+        donnees.ajouterEcoute(10);
+      }
+    });
     final session = await AudioSession.instance;
     await session.configure(const AudioSessionConfiguration.speech());
     // Un appel ou une autre appli qui joue du son met la lecture en pause.
@@ -284,6 +292,7 @@ class Lecteur extends ChangeNotifier {
   }
 
   void _finDuLivre() {
+    if (livre != null) donnees.marquerTermine(livre!);
     enLecture = false;
     enPreparation = false;
     _session++;
@@ -305,6 +314,7 @@ class Lecteur extends ChangeNotifier {
 
   @override
   void dispose() {
+    _compteur?.cancel();
     _player.dispose();
     moteur.fermer();
     super.dispose();
