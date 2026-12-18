@@ -130,12 +130,24 @@ jobs:
           grep -q "Calendrier" /tmp/libapp.so || { echo "::error::L'APK ne contient pas l'interface MoraVox"; exit 1; }
           unzip -l build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep -q "fr_FR-siwis-medium.onnx" || { echo "::error::Voix Siwis absente de l'APK"; exit 1; }
 
+      - name: Récupérer les captures du test téléphone
+        uses: actions/download-artifact@v4
+        with:
+          name: test-telephone
+          path: test-telephone
+
       - name: Renommer
         run: |
           cd build/app/outputs/flutter-apk
           mv app-arm64-v8a-release.apk MoraVox-${{ github.run_number }}.apk
           mv app-armeabi-v7a-release.apk MoraVox-${{ github.run_number }}-ancien-telephone.apk
           ls -la
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p preuves
+          for f in test-telephone/captures/*.png; do cp "$f" "preuves/test-$(basename "$f")"; done
+          cp test-telephone/build/integration_response_data.json preuves/test-rapport.json || true
+          grep "MORAVOX-TEST" test-telephone/drive.log | sed 's/.*MORAVOX-TEST //' > preuves/test-resultats.txt || true
+          ls preuves
 
       - name: Publier la version
         uses: softprops/action-gh-release@v2
@@ -145,6 +157,8 @@ jobs:
           body: |
             Télécharge **MoraVox-${{ github.run_number }}.apk** depuis ton téléphone et ouvre-le pour l'installer.
             Le fichier « ancien-telephone » sert seulement aux téléphones de plus de 8 ans environ.
+            Les fichiers « test-… » sont les preuves du test fait sur un téléphone Android émulé avant publication.
           files: |
             build/app/outputs/flutter-apk/MoraVox-${{ github.run_number }}.apk
             build/app/outputs/flutter-apk/MoraVox-${{ github.run_number }}-ancien-telephone.apk
+            preuves/*
