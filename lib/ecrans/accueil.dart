@@ -132,16 +132,23 @@ class EcranAccueil extends StatelessWidget {
             Text(serie > 1 ? 'JOURS' : 'JOUR',
                 style: TextStyle(color: P.t60, fontWeight: FontWeight.bold)),
           ]),
-          const Spacer(),
-          Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              for (var k = 0; k < 7; k++)
-                _point(lundi.add(Duration(days: k)), k, maintenant),
-            ]),
-            const SizedBox(height: 8),
-            Text('Record : ${donnees.record} jour${donnees.record > 1 ? 's' : ''}',
-                style: TextStyle(color: P.t60)),
-          ]),
+          const SizedBox(width: 8),
+          // Rétrécit au besoin sur les petits écrans.
+          Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  for (var k = 0; k < 7; k++)
+                    _point(lundi.add(Duration(days: k)), k, maintenant),
+                ]),
+                const SizedBox(height: 8),
+                Text('Record : ${donnees.record} jour${donnees.record > 1 ? 's' : ''}',
+                    style: TextStyle(color: P.t60)),
+              ]),
+            ),
+          ),
         ]),
         const SizedBox(height: 10),
         Text(

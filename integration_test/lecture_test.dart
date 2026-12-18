@@ -26,8 +26,12 @@ void note(String t) {
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
+  var surfaceConvertie = false;
   Future<void> capture(WidgetTester t, String nom) async {
-    if (Platform.isAndroid) await binding.convertFlutterSurfaceToImage();
+    if (Platform.isAndroid && !surfaceConvertie) {
+      await binding.convertFlutterSurfaceToImage();
+      surfaceConvertie = true;
+    }
     await t.pumpAndSettle();
     await binding.takeScreenshot(nom);
   }
