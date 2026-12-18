@@ -10,6 +10,7 @@ import 'ecrans/carnet.dart';
 import 'ecrans/lecture.dart';
 import 'ecrans/reglages.dart';
 import 'lecteur.dart';
+import 'mise_a_jour.dart';
 import 'theme.dart';
 import 'trophees.dart';
 
@@ -31,14 +32,23 @@ Future<(Donnees, Lecteur)> demarrer() async {
   await donnees.charger();
   final lecteur = Lecteur(donnees);
   lecteur.init(); // la voix se charge en arrière-plan
+  final maj = miseAJourLivres = MiseAJourLivres(donnees);
+  lecteur.avantOuverture = maj.livre;
   // Rouvrir le dernier livre lu, à la phrase près.
   final dernier = [...donnees.livres.where((l) => l.derniereLecture != null)]
     ..sort((a, b) => b.derniereLecture!.compareTo(a.derniereLecture!));
-  if (dernier.isNotEmpty) {
-    try {
-      await lecteur.ouvrirLivre(dernier.first);
-    } catch (_) {}
+  // Le dernier livre lu d'abord (réanalysé s'il le faut), puis les autres,
+  // sans bloquer l'ouverture de l'appli.
+  Future<void> suite() async {
+    if (dernier.isNotEmpty) {
+      try {
+        await lecteur.ouvrirLivre(dernier.first);
+      } catch (_) {}
+    }
+    await maj.tout();
   }
+
+  suite();
   return (donnees, lecteur);
 }
 

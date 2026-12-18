@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:moravox/donnees.dart';
 import 'package:moravox/import_pdf.dart';
 import 'package:moravox/lecteur.dart';
+import 'package:moravox/mise_a_jour.dart';
 import 'package:moravox/main.dart';
 import 'package:path/path.dart' as p;
 
@@ -139,6 +140,15 @@ void main() {
     final c = lecteur.contenu!;
     expect(c.roles.where((r) => r == 3).length, nbChapitres + 1, reason: 'sommaire');
     expect(c.roles.where((r) => r == 2).length, nbChapitres, reason: 'titres');
+    // Chaque phrase intacte (mots coupés en fin de ligne recollés), et la
+    // citation de la marge lue à part, jamais au milieu d'une phrase.
+    final lues = [for (final s in c.phrases) if (s.startsWith('Phrase ')) s];
+    expect(lues.length, nbChapitres * parasParChapitre * phrasesParPara);
+    for (var n = 1; n <= lues.length; n++) {
+      expect(lues[n - 1], phraseDeTest(n));
+    }
+    expect(c.phrases.where((s) => s == 'Le sage attend son heure sans impatience.').length, nbChapitres);
+    note('Mise en page : ${lues.length} phrases intactes, citations de marge à part');
 
     await t.pumpWidget(MoraVoxApp(donnees: donnees, lecteur: lecteur));
     await t.pumpAndSettle();
@@ -225,6 +235,52 @@ void main() {
     note('Sommaire « Chapitre 3 » → lues : ${lues5.map((i) => c.phrases[i].split(',').first).toList()}');
     await capture(t, '6-lecture-chapitre-3');
     await lecteur.arreter();
+
+    // 6. Livre importé avec une ancienne version de l'analyse : l'appli le
+    //    réanalyse toute seule à l'ouverture, en gardant la position et le
+    //    carnet sur la même phrase.
+    final pdf2 = File(p.join(Directory.systemTemp.path, 'Ancien format.pdf'));
+    await pdf2.writeAsBytes(livrePdfDeTest());
+    final ancien = await importerPdf(donnees, pdf2.path, p.basename(pdf2.path), progression: (_, _) {});
+    final bon = await donnees.contenu(ancien);
+    // Contenu « ancienne version » : une ligne par paragraphe, comme le bug.
+    final morceaux = <String>[], pagesM = <int>[], rolesM = <int>[];
+    for (var k = 0; k < bon.phrases.length; k++) {
+      final mots = bon.phrases[k].split(' ');
+      final m = mots.length ~/ 2;
+      for (final bout in [mots.sublist(0, m).join(' '), mots.sublist(m).join(' ')]) {
+        if (bout.isEmpty) continue;
+        morceaux.add(bout);
+        pagesM.add(bon.pages[k]);
+        rolesM.add(1);
+      }
+    }
+    final i30 = morceaux.indexWhere((x) => x.startsWith('Phrase 30,'));
+    ancien
+      ..formatImport = 2
+      ..position = i30
+      ..nbPhrases = morceaux.length;
+    await donnees.ajouterLivre(ancien, ContenuLivre(morceaux, pagesM, rolesM));
+    await donnees.ajouterNote(Note(
+        id: 'note-test', type: TypeNote.citation, texte: morceaux[i30], livreId: ancien.id,
+        titreLivre: ancien.titre, phrase: i30, page: pagesM[i30], date: DateTime.now()));
+    expect(miseAJourLivres!.aJour(ancien), isFalse);
+    final ouverture = lecteur.ouvrirLivre(ancien);
+    await t.pump(const Duration(milliseconds: 300));
+    if (find.byKey(const Key('mise-a-jour')).evaluate().isNotEmpty) {
+      await capture(t, '7-mise-a-jour-automatique');
+    }
+    await ouverture;
+    await t.pumpAndSettle();
+    final c2 = lecteur.contenu!;
+    expect(ancien.formatImport, greaterThanOrEqualTo(3));
+    expect(c2.phrases.where((x) => x.startsWith('Phrase ')).length, nbChapitres * parasParChapitre * phrasesParPara);
+    expect(c2.phrases[lecteur.index], startsWith('Phrase 30,'), reason: 'position gardée');
+    final noteApres = donnees.carnet.firstWhere((n) => n.id == 'note-test');
+    expect(c2.phrases[noteApres.phrase!], startsWith('Phrase 30,'), reason: 'carnet recalé');
+    note('Ancien format réanalysé tout seul : ${morceaux.length} morceaux → ${c2.phrases.length} phrases, '
+        'position et carnet toujours sur « Phrase 30 »');
+    await capture(t, '8-apres-mise-a-jour');
 
     rapport['journal'] = journal;
     // Garder les captures déjà rangées dans reportData par takeScreenshot.

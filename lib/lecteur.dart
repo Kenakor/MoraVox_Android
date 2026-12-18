@@ -85,10 +85,25 @@ class Lecteur extends ChangeNotifier {
   int get pageCourante =>
       (contenu == null || contenu!.pages.isEmpty) ? 1 : contenu!.pages[index.clamp(0, nbPhrases - 1)];
 
+  /// Appelé avant d'ouvrir un livre (réanalyse s'il est d'un ancien format).
+  Future<void> Function(Livre)? avantOuverture;
+  bool enMiseAJour = false;
+
   Future<void> ouvrirLivre(Livre l) async {
-    if (livre?.id == l.id && contenu != null) return;
+    if (livre?.id == l.id && (contenu != null || enMiseAJour)) return;
     await arreter();
     livre = l;
+    contenu = null;
+    if (avantOuverture != null) {
+      enMiseAJour = true;
+      notifyListeners();
+      try {
+        await avantOuverture!(l);
+      } finally {
+        enMiseAJour = false;
+      }
+      if (livre?.id != l.id) return; // un autre livre a été choisi entre-temps
+    }
     contenu = await donnees.contenu(l);
     index = l.position.clamp(0, contenu!.phrases.length - 1);
     notifyListeners();

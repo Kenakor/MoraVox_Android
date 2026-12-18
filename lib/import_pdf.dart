@@ -21,6 +21,10 @@ String titreDepuisFichier(String nom) {
   return nettoyerTitre(p.basenameWithoutExtension(nom));
 }
 
+/// Version de l'analyse des pages. L'augmenter fait réanalyser
+/// automatiquement les livres déjà importés au démarrage suivant.
+const versionAnalyse = 3;
+
 Future<Livre> importerPdf(
   Donnees donnees,
   String cheminSource,
@@ -55,6 +59,7 @@ Future<Livre> importerPdf(
       ajoute: DateTime.now(),
       nbPages: total,
       nbPhrases: contenu.phrases.length,
+      formatImport: versionAnalyse,
     );
     await donnees.ajouterLivre(livre, contenu);
     return livre;
@@ -105,6 +110,10 @@ Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
 Future<void> reimporterPdf(Donnees donnees, Livre livre,
     {required void Function(int page, int total) progression}) async {
   await pdfrxFlutterInitialize();
+  ContenuLivre? ancien;
+  try {
+    ancien = await donnees.contenu(livre);
+  } catch (_) {}
   final doc = await PdfDocument.openFile(livre.fichierPdf);
   try {
     final ancienRatio = livre.progression;
@@ -115,12 +124,48 @@ Future<void> reimporterPdf(Donnees donnees, Livre livre,
     }
     livre.nbPages = doc.pages.length;
     livre.nbPhrases = contenu.phrases.length;
-    livre.formatImport = 2;
-    livre.position = (ancienRatio * contenu.phrases.length)
-        .floor()
-        .clamp(0, contenu.phrases.length - 1);
+    livre.formatImport = versionAnalyse;
+    livre.position = ancien != null && ancien.phrases.isNotEmpty
+        ? correspondance(ancien, livre.position, contenu)
+        : (ancienRatio * contenu.phrases.length).floor().clamp(0, contenu.phrases.length - 1);
+    // Les notes du carnet pointent vers une phrase : on les recale aussi.
+    if (ancien != null) {
+      for (final n in donnees.carnet) {
+        if (n.livreId == livre.id && n.phrase != null) {
+          n.phrase = correspondance(ancien, n.phrase!, contenu);
+        }
+      }
+      await donnees.sauverCarnet();
+    }
     await donnees.ajouterLivre(livre, contenu);
   } finally {
     await doc.dispose();
   }
+}
+
+/// Retrouve dans [nouveau] la phrase [i] de l'[ancien] découpage : même
+/// texte sur la même page (ou une voisine), sinon même place dans la page.
+int correspondance(ContenuLivre ancien, int i, ContenuLivre nouveau) {
+  if (nouveau.phrases.isEmpty) return 0;
+  i = i.clamp(0, ancien.phrases.length - 1);
+  String norm(String t) => t.toLowerCase().replaceAll(RegExp(r'[^a-zà-ÿœ0-9]+'), '');
+  final page = i < ancien.pages.length ? ancien.pages[i] : 1;
+  final cle = norm(ancien.phrases[i]);
+  final debut = cle.length > 24 ? cle.substring(0, 24) : cle;
+  if (debut.length >= 8) {
+    for (var k = 0; k < nouveau.phrases.length; k++) {
+      if ((nouveau.pages[k] - page).abs() > 1) continue;
+      final n = norm(nouveau.phrases[k]);
+      if (n.contains(debut)) return k;
+    }
+  }
+  // Même proportion dans la page.
+  final dansAncienne = [for (var k = 0; k < ancien.pages.length; k++) if (ancien.pages[k] == page) k];
+  final dansNouvelle = [for (var k = 0; k < nouveau.pages.length; k++) if (nouveau.pages[k] == page) k];
+  if (dansNouvelle.isEmpty) {
+    final k = nouveau.pages.indexWhere((p) => p >= page);
+    return k < 0 ? nouveau.phrases.length - 1 : k;
+  }
+  final f = dansAncienne.length <= 1 ? 0.0 : dansAncienne.indexOf(i) / dansAncienne.length;
+  return dansNouvelle[(f * dansNouvelle.length).floor().clamp(0, dansNouvelle.length - 1)];
 }

@@ -5,6 +5,7 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../donnees.dart';
 import '../lecteur.dart';
+import '../mise_a_jour.dart';
 import '../theme.dart';
 
 class EcranLecture extends StatefulWidget {
@@ -303,6 +304,44 @@ class _EcranLectureState extends State<EcranLecture> {
       builder: (context, _) {
         final l = lecteur.livre;
         final c = lecteur.contenu;
+        if (l != null && c == null && lecteur.enMiseAJour) {
+          final maj = miseAJourLivres;
+          return Scaffold(
+            appBar: AppBar(title: Text(l.titre, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: ListenableBuilder(
+                  listenable: maj ?? lecteur,
+                  builder: (context, _) => Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(Icons.auto_fix_high, size: 56, color: violet),
+                    const SizedBox(height: 16),
+                    const Text('Amélioration de la mise en page…',
+                        key: Key('mise-a-jour'),
+                        style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    Text(
+                        'MoraVox relit ce livre avec sa nouvelle analyse des pages. '
+                        'Ta position et ton carnet sont gardés.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: P.t60)),
+                    const SizedBox(height: 20),
+                    LinearProgressIndicator(
+                      value: maj == null || maj.pages == 0 ? null : maj.page / maj.pages,
+                      color: P.cyan,
+                      backgroundColor: P.t10,
+                    ),
+                    if (maj != null && maj.pages > 0)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Text('Page ${maj.page} sur ${maj.pages}', style: TextStyle(color: P.t54)),
+                      ),
+                  ]),
+                ),
+              ),
+            ),
+          );
+        }
         if (l == null || c == null) {
           return Scaffold(
             appBar: AppBar(title: const Text('Lecture')),

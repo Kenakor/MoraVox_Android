@@ -87,7 +87,7 @@ class Note {
   final String? contexte; // phrase d'origine (pour un mot)
   final String? livreId;
   final String? titreLivre;
-  final int? phrase;
+  int? phrase; // recalculé quand le livre est réanalysé
   final int? page;
   final DateTime date;
 

@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../donnees.dart';
 import '../lecteur.dart';
+import '../mise_a_jour.dart';
 import '../theme.dart';
 import 'commun.dart';
 import 'trophees_ecran.dart';
@@ -48,6 +49,37 @@ class EcranAccueil extends StatelessWidget {
               children: [
                 _entete(context, salut),
                 const SizedBox(height: 16),
+                if (miseAJourLivres != null)
+                  ListenableBuilder(
+                    listenable: miseAJourLivres!,
+                    builder: (context, _) {
+                      final m = miseAJourLivres!;
+                      if (!m.active) return const SizedBox.shrink();
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: Container(
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: P.cyan.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Row(children: [
+                            const SizedBox(
+                                width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                'Mise en page améliorée pour « ${m.titreEnCours} »'
+                                '${m.total > 1 ? ' (${m.faits + 1}/${m.total})' : ''}'
+                                '${m.pages > 0 ? ' · page ${m.page}/${m.pages}' : ''}',
+                                style: TextStyle(color: P.t70, fontSize: 13),
+                              ),
+                            ),
+                          ]),
+                        ),
+                      );
+                    },
+                  ),
                 CarteNiveau(donnees: donnees, onTap: () => _trophees(context)),
                 const SizedBox(height: 14),
                 _serie(context),

@@ -15,6 +15,9 @@ String phraseDeTest(int n) {
   return 'Phrase $n, ${suites[n % suites.length]}.';
 }
 
+/// Citation imprimée dans la marge de chaque chapitre (lue à part).
+const citationDeMarge = ['Le sage', 'attend son', 'heure sans', 'impatience.'];
+
 const nbChapitres = 4, parasParChapitre = 3, phrasesParPara = 4;
 
 Uint8List livrePdfDeTest() {
@@ -55,11 +58,27 @@ Uint8List livrePdfDeTest() {
       }
 
       for (final m in mots) {
-        if (courant.isNotEmpty && courant.length + m.length + 1 > 78) sortir();
+        if (courant.isNotEmpty && courant.length + m.length + 1 > 78) {
+          // Césure comme dans un vrai livre : « longue- » / « ment ».
+          final place = 78 - courant.length - 2;
+          if (m.length >= 8 && place >= 4 && RegExp(r'^[a-zà-ÿ]+$').hasMatch(m)) {
+            courant = '$courant ${m.substring(0, place)}-';
+            sortir();
+            courant = m.substring(place);
+            continue;
+          }
+          sortir();
+        }
         courant = courant.isEmpty ? m : '$courant $m';
       }
       sortir();
       y -= 10;
+    }
+    // Citation dans la marge gauche, comme dans certains essais.
+    var ym = 700.0;
+    for (final l in citationDeMarge) {
+      ligne(page, l, 8, ym, 7);
+      ym -= 9;
     }
     numero(page);
     pages.add(page);

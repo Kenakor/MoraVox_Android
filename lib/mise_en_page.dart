@@ -267,8 +267,10 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
 
   // 3. Blocs : titres et paragraphes.
   final blocs = <_Bloc>[];
+  _Bloc? dernierCorps; // dernier bloc du texte principal (hors marge)
+  _Bloc? dernierMarge; // dernier bloc de la colonne de marge
   for (var ip = 0; ip < corps.length; ip++) {
-    final lignes = corps[ip];
+    var lignes = corps[ip];
     if (lignes.isEmpty) continue;
 
     // Page de table des matières : une entrée par ligne, sans lecture.
@@ -299,13 +301,19 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
       }
       continue;
     }
-    final gauches = lignes.where((l) => l.texte.length > 15).map((l) => l.gauche).toList();
-    final droites = lignes.where((l) => l.texte.length > 30).map((l) => l.droite).toList()..sort();
+    // Marges du texte principal, mesurées sur les lignes longues : une note
+    // ou une citation dans la marge ne doit pas les fausser.
+    final longues = lignes.where((l) => l.texte.length > 30).toList();
+    final gauches = (longues.length >= 6 ? longues : lignes.where((l) => l.texte.length > 15))
+        .map((l) => l.gauche)
+        .toList()
+      ..sort();
+    final droites = longues.map((l) => l.droite).toList()..sort();
     // Marges : celles de la page si elle a assez de lignes de texte, sinon
     // celles des pages ordinaires de même parité (page de titre, signature…).
     final double margeG, margeD;
     if (gauches.length >= 6 && droites.length >= 4) {
-      margeG = gauches.reduce(min);
+      margeG = gauches[(gauches.length * 0.15).floor()];
       margeD = droites[(droites.length * 0.9).floor().clamp(0, droites.length - 1)];
     } else {
       final m = margesTypiques[ip % 2] ?? margesTypiques[(ip + 1) % 2];
@@ -314,6 +322,17 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
       margeD = m?.$2 ?? lignes.map((l) => l.droite).reduce(max);
     }
 
+    // Colonne de marge (citations, notes en marge) : entièrement à gauche
+    // ou à droite du texte principal. Lue à part, après le texte de la page.
+    final enMarge = longues.length >= 6
+        ? lignes
+            .where((l) => l.droite < margeG - tailleCorps * 0.5 || l.gauche > margeD + tailleCorps * 0.5)
+            .toList()
+        : <Ligne>[];
+    if (enMarge.isNotEmpty) {
+      lignes = lignes.where((l) => !enMarge.contains(l)).toList();
+      enMarge.sort((a, b) => a.milieu.compareTo(b.milieu));
+    }
     for (var i = 0; i < lignes.length; i++) {
       final l = lignes[i];
       final prec = i > 0 ? lignes[i - 1] : null;
@@ -328,7 +347,17 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
           ((l.gauche - margeG) - (margeD - l.droite)).abs() < tailleCorps * 3;
       // Ligne qui continue la précédente (pas de ponctuation finale, écart
       // normal) : jamais un titre.
-      final suite = prec != null &&
+      // Suite évidente de la phrase d'avant (même par-dessus un saut de
+      // page) : ligne qui commence par une ponctuation, ou en minuscule
+      // après une phrase inachevée.
+      final texteAvant = prec?.texte ?? dernierCorps?.texte.toString();
+      final blocAvant = prec == null ? dernierCorps : (blocs.isEmpty ? null : blocs.last);
+      final continuation = texteAvant != null &&
+          !(blocAvant != null && (blocAvant.titre || blocAvant.sommaire)) &&
+          (RegExp(r'^[,;:.)\]…]').hasMatch(l.texte) ||
+              (RegExp(r'^[a-zà-ÿœ]').hasMatch(l.texte) && !_finDePhrase.hasMatch(texteAvant))) &&
+          (prec == null || ecartAvant < interligne * 2.2);
+      final suite = continuation || prec != null &&
           ecartAvant < interligne * 1.3 &&
           !RegExp(r'[.!?…:;»"”)\]]\s*$').hasMatch(prec.texte) &&
           !(blocs.isNotEmpty && blocs.last.titre && blocs.last.page == ip + 1);
@@ -370,10 +399,12 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
         } else {
           blocs.add(_Bloc(true, ip + 1)..texte.write(l.texte));
         }
+        dernierCorps = blocs.last;
         continue;
       }
 
-      var nouveau = blocs.isEmpty || blocs.last.titre || blocs.last.sommaire;
+      final reference = prec == null ? (dernierCorps ?? (blocs.isEmpty ? null : blocs.last)) : blocs.last;
+      var nouveau = reference == null || reference.titre || reference.sommaire;
       if (!nouveau && prec != null) {
         final ecartFort = ecartAvant > interligne * 1.45;
         final alinea = l.gauche > margeG + tailleCorps * 0.8 &&
@@ -382,30 +413,72 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
             _finDePhrase.hasMatch(prec.texte);
         final dialogue = RegExp(r'^[—–«]').hasMatch(l.texte) &&
             _finDePhrase.hasMatch(prec.texte);
-        final liste = RegExp(r'^([0-9]{1,3}[.)]|[•·▪■●◦☐✓✔]|[-–] )\s*').hasMatch(l.texte);
-        nouveau = ecartFort || alinea || precCourte || dialogue || liste || aDroite;
+        // Puces et numéros : toujours un nouvel élément. Tiret : seulement
+        // après une phrase finie (sinon c'est une incise « – même… – »).
+        final liste = RegExp(r'^([0-9]{1,3}[.)]\s|[•·▪■●◦☐✓✔])').hasMatch(l.texte) ||
+            (RegExp(r'^[-–] ').hasMatch(l.texte) && _finDePhrase.hasMatch(prec.texte));
+        // Phrase visiblement inachevée (mot coupé, pas de ponctuation finale,
+        // la ligne suivante commence en minuscule) : c'est la même phrase.
+        final inachevee = !_finDePhrase.hasMatch(prec.texte) &&
+            RegExp(r'^[a-zà-ÿœ]').hasMatch(l.texte) &&
+            ecartAvant < interligne * 2.2;
+        // Une ligne longue n'est jamais « alignée à droite » (signature).
+        final aDroiteVrai = aDroite && (l.droite - l.gauche) < (margeD - margeG) * 0.6;
+        nouveau = liste ||
+            !inachevee && !continuation &&
+            (ecartFort || alinea || precCourte || dialogue || liste || aDroiteVrai);
       } else if (!nouveau && prec == null) {
         // Début de page : on continue le paragraphe de la page précédente,
         // sauf s'il était fini et que cette ligne commence un alinéa ou un
         // dialogue.
-        final dernier = blocs.last.texte.toString();
+        final dernier = (dernierCorps ?? blocs.last).texte.toString();
         final alinea = l.gauche > margeG + tailleCorps * 0.8 &&
             l.gauche < margeG + tailleCorps * 6;
-        nouveau = _finDePhrase.hasMatch(dernier) &&
+        nouveau = !continuation &&
+            _finDePhrase.hasMatch(dernier) &&
             (alinea || RegExp(r'^[—–«]').hasMatch(l.texte));
       }
       if (nouveau) {
         blocs.add(_Bloc(false, ip + 1)..texte.write(l.texte));
       } else {
+        // En début de page, la suite va au texte principal, pas à la note
+        // de marge de la page précédente.
+        final cible = dernierCorps ?? blocs.last;
+        _ajouterLigne(cible.texte, l.texte);
+        dernierCorps = cible;
+        continue;
+      }
+      dernierCorps = blocs.last;
+    }
+    // Texte de la marge, regroupé en paragraphes.
+    Ligne? precM;
+    for (final l in enMarge) {
+      // Citation de marge commencée à la page précédente.
+      if (precM == null &&
+          dernierMarge != null &&
+          !_finDePhrase.hasMatch(dernierMarge.texte.toString()) &&
+          RegExp(r'^[a-zà-ÿœ]').hasMatch(l.texte)) {
+        _ajouterLigne(dernierMarge.texte, l.texte);
+        precM = l;
+        continue;
+      }
+      if (precM == null || l.milieu - precM.milieu > interligne * 1.8 ||
+          (_finDePhrase.hasMatch(precM.texte) && RegExp(r'^[A-ZÀ-Þ«—–]').hasMatch(l.texte) &&
+              l.milieu - precM.milieu > interligne * 1.3)) {
+        blocs.add(_Bloc(false, ip + 1)..texte.write(l.texte));
+      } else {
         _ajouterLigne(blocs.last.texte, l.texte);
       }
+      dernierMarge = blocs.last;
+      precM = l;
     }
   }
 
   // 4. Phrases.
   final phrases = <String>[], numPages = <int>[], roles = <int>[];
   for (final b in blocs) {
-    final t = b.texte.toString().trim();
+    // Caractères de contrôle laissés par le PDF (césure invisible…).
+    final t = b.texte.toString().replaceAll(RegExp(r'[\u0000-\u0008\u000B-\u001F\uFFFE\u00AD]'), '').trim();
     if (t.isEmpty) continue;
     if (b.sommaire) {
       phrases.add(t);
@@ -430,16 +503,37 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
 }
 
 /// Ajoute une ligne à un paragraphe en réparant les mots coupés en fin de
-/// ligne (« exem- » + « ple » → « exemple »).
+/// ligne (« exem- » + « ple » → « exemple »). Un vrai trait d'union de mot
+/// composé est gardé (« Méfiez- » + « vous » → « Méfiez-vous »).
 void _ajouterLigne(StringBuffer buf, String ligne) {
   final s = buf.toString();
-  final coupe = RegExp(r'([a-zà-ÿA-ZÀ-Þ])[-­‐\u0002]$').firstMatch(s);
-  if (coupe != null && RegExp(r'^[a-zà-ÿ]').hasMatch(ligne)) {
+  // pdfium note \u0002 tout trait d'union de fin de ligne, césure ou non.
+  final coupe = RegExp(r"([\wà-ÿœ’']+)[-\u2010\u2011\u00AD\u0002\uFFFE]$").firstMatch(s);
+  final suite = RegExp(r'^[a-zà-ÿœ]+').firstMatch(ligne);
+  if (coupe != null && suite != null) {
+    final compose = !s.endsWith('\u00AD') &&
+        (_secondsComposes.contains(suite.group(0)) ||
+            (_pronomsCourts.contains(suite.group(0)) && RegExp(r'[eztsx]$').hasMatch(coupe.group(1)!)) ||
+            _premiersComposes.contains(coupe.group(1)!.toLowerCase().replaceAll(RegExp(r"^.*['’]"), '')));
     buf
       ..clear()
       ..write(s.substring(0, s.length - 1))
+      ..write(compose ? '-' : '')
       ..write(ligne);
   } else {
     buf.write(' $ligne');
   }
 }
+
+const _secondsComposes = {
+  'ils', 'elle', 'elles', 'nous', 'vous', 'moi', 'toi', 'lui', 'leur', 'leurs', 'là', 'ci',
+  'même', 'mêmes', 'dessus', 'dessous', 'delà', 'deçà', 'dedans', 'dehors', 'uns', 'unes',
+};
+// Pronoms courts qui sont aussi des fins de mots coupés (« par-le ») :
+// gardés seulement après une forme verbale (« dit-il », « méfiez-en »).
+const _pronomsCourts = {'je', 'tu', 'il', 'on', 'le', 'la', 'les', 'y', 'en', 'ce', 't'};
+// Premiers éléments qui ne sont presque jamais un début de mot coupé.
+const _premiersComposes = {
+  'arrière', 'après', 'demi', 'peut', 'soi', 'sous', 'vingt', 'trente', 'quarante',
+  'cinquante', 'soixante', 'quatre', 'celle', 'celui', 'ceux', 'celles', 'jusque', 'est-à',
+};
