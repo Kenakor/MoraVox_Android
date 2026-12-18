@@ -32,7 +32,7 @@ class Couverture extends StatelessWidget {
       height: h,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(8),
-        boxShadow: const [BoxShadow(color: Colors.black54, blurRadius: 8, offset: Offset(0, 3))],
+        boxShadow: [BoxShadow(color: P.ombre, blurRadius: 8, offset: Offset(0, 3))],
       ),
       clipBehavior: Clip.antiAlias,
       child: PdfDocumentViewBuilder.file(
@@ -40,7 +40,7 @@ class Couverture extends StatelessWidget {
         builder: (ctx, doc) => doc == null
             ? secours()
             : Container(
-                color: Colors.white,
+                color: const Color(0xFFFFFFFF),
                 child: PdfPageView(document: doc, pageNumber: 1, maximumDpi: 72),
               ),
         errorBuilder: (ctx, e, st) => secours(),
@@ -52,30 +52,30 @@ class Couverture extends StatelessWidget {
 /// Carte arrondie avec en-tête (icône + titre + action facultative).
 class Carte extends StatelessWidget {
   final IconData icone;
-  final Color couleur;
+  final Color? couleur;
   final String titre;
   final Widget? action;
   final Widget child;
-  const Carte({super.key, required this.icone, this.couleur = cyan, required this.titre, this.action, required this.child});
+  const Carte({super.key, required this.icone, this.couleur, required this.titre, this.action, required this.child});
 
   @override
   Widget build(BuildContext context) {
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
       decoration: BoxDecoration(
-        color: carte,
+        color: P.carte,
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: Colors.white10),
+        border: Border.all(color: P.t10),
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(14, 12, 12, 4),
           child: Row(children: [
-            CircleAvatar(radius: 16, backgroundColor: couleur.withValues(alpha: 0.18), child: Icon(icone, size: 18, color: couleur)),
+            CircleAvatar(radius: 16, backgroundColor: (couleur ?? P.cyan).withValues(alpha: 0.18), child: Icon(icone, size: 18, color: couleur ?? P.cyan)),
             const SizedBox(width: 10),
             Expanded(
                 child: Text(titre.toUpperCase(),
-                    style: const TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.1, color: Colors.white70))),
+                    style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.1, color: P.t70))),
             ?action,
           ]),
         ),

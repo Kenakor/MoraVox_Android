@@ -6,6 +6,7 @@ import '../donnees.dart';
 import '../lecteur.dart';
 import '../theme.dart';
 import 'commun.dart';
+import 'trophees_ecran.dart';
 
 const _jours = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
 const _mois = [
@@ -46,6 +47,8 @@ class EcranAccueil extends StatelessWidget {
               children: [
                 _entete(context, salut),
                 const SizedBox(height: 16),
+                CarteNiveau(donnees: donnees, onTap: () => _trophees(context)),
+                const SizedBox(height: 14),
                 _serie(context),
                 _enCours(context),
                 _raccourcis(context),
@@ -65,7 +68,7 @@ class EcranAccueil extends StatelessWidget {
         width: 46,
         height: 46,
         decoration: BoxDecoration(
-          gradient: const LinearGradient(colors: [violet, cyan]),
+          gradient: LinearGradient(colors: [violet, P.cyan]),
           borderRadius: BorderRadius.circular(14),
         ),
         child: const Icon(Icons.graphic_eq, color: Colors.white, size: 28),
@@ -75,13 +78,13 @@ class EcranAccueil extends StatelessWidget {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('$salut !', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
           Text('${d.day} ${_mois[d.month - 1]} · MoraVox',
-              style: const TextStyle(color: Colors.white54)),
+              style: TextStyle(color: P.t54)),
         ]),
       ),
       OutlinedButton.icon(
         style: OutlinedButton.styleFrom(
-            foregroundColor: cyan,
-            side: const BorderSide(color: cyan),
+            foregroundColor: P.cyan,
+            side: BorderSide(color: P.cyan),
             shape: const StadiumBorder()),
         onPressed: () => lancerImport(context, donnees),
         icon: const Icon(Icons.add),
@@ -102,14 +105,31 @@ class EcranAccueil extends StatelessWidget {
       titre: 'Série d\'écoute',
       child: Column(children: [
         Row(children: [
-          Icon(Icons.local_fire_department,
-              size: 48, color: serie > 0 ? orange : Colors.white24),
+          // Anneau : progression vers l'objectif du jour.
+          SizedBox(
+            width: 62,
+            height: 62,
+            child: Stack(alignment: Alignment.center, children: [
+              SizedBox(
+                width: 62,
+                height: 62,
+                child: CircularProgressIndicator(
+                  value: (aujourdhui / (donnees.objectifJour * 60)).clamp(0.0, 1.0),
+                  strokeWidth: 5,
+                  color: orange,
+                  backgroundColor: P.t12,
+                  strokeCap: StrokeCap.round,
+                ),
+              ),
+              Icon(Icons.local_fire_department, size: 36, color: serie > 0 ? orange : P.t24),
+            ]),
+          ),
           const SizedBox(width: 6),
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('$serie',
                 style: const TextStyle(fontSize: 40, fontWeight: FontWeight.w900, height: 1)),
             Text(serie > 1 ? 'JOURS' : 'JOUR',
-                style: const TextStyle(color: Colors.white60, fontWeight: FontWeight.bold)),
+                style: TextStyle(color: P.t60, fontWeight: FontWeight.bold)),
           ]),
           const Spacer(),
           Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
@@ -119,15 +139,17 @@ class EcranAccueil extends StatelessWidget {
             ]),
             const SizedBox(height: 8),
             Text('Record : ${donnees.record} jour${donnees.record > 1 ? 's' : ''}',
-                style: const TextStyle(color: Colors.white60)),
+                style: TextStyle(color: P.t60)),
           ]),
         ]),
         const SizedBox(height: 10),
         Text(
-          aujourdhui >= 60
-              ? 'Aujourd\'hui : ${duree(aujourdhui)} d\'écoute. Bravo, ta flamme est allumée.'
-              : 'Écoute au moins une minute aujourd\'hui pour garder ta flamme.',
-          style: const TextStyle(color: Colors.white70),
+          aujourdhui >= donnees.objectifJour * 60
+              ? 'Objectif du jour atteint : ${duree(aujourdhui)}. Ta flamme brille.'
+              : aujourdhui >= 60
+                  ? 'Aujourd\'hui : ${duree(aujourdhui)} sur ${donnees.objectifJour} min. Encore ${donnees.objectifJour - aujourdhui ~/ 60} min pour l\'objectif.'
+                  : 'Écoute au moins une minute aujourd\'hui pour garder ta flamme. Objectif : ${donnees.objectifJour} min.',
+          style: TextStyle(color: P.t70),
         ),
       ]),
     );
@@ -145,12 +167,12 @@ class EcranAccueil extends StatelessWidget {
           height: 18,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: actif ? orange : (futur ? Colors.white10 : Colors.white24),
-            border: estAujourdhui ? Border.all(color: Colors.white, width: 2) : null,
+            color: actif ? orange : (futur ? P.t10 : P.t24),
+            border: estAujourdhui ? Border.all(color: P.t, width: 2) : null,
           ),
         ),
         const SizedBox(height: 3),
-        Text(_jours[k], style: const TextStyle(fontSize: 10, color: Colors.white54)),
+        Text(_jours[k], style: TextStyle(fontSize: 10, color: P.t54)),
       ]),
     );
   }
@@ -171,7 +193,7 @@ class EcranAccueil extends StatelessWidget {
           ? Padding(
               padding: const EdgeInsets.symmetric(vertical: 12),
               child: Column(children: [
-                const Text('Aucun livre pour l\'instant.', style: TextStyle(color: Colors.white70)),
+                Text('Aucun livre pour l\'instant.', style: TextStyle(color: P.t70)),
                 const SizedBox(height: 8),
                 FilledButton.icon(
                   onPressed: () => lancerImport(context, donnees),
@@ -204,7 +226,7 @@ class EcranAccueil extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.05),
+        color: P.t.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -220,11 +242,11 @@ class EcranAccueil extends StatelessWidget {
             ClipRRect(
               borderRadius: BorderRadius.circular(4),
               child: LinearProgressIndicator(
-                  value: l.progression, minHeight: 6, color: cyan, backgroundColor: Colors.white12),
+                  value: l.progression, minHeight: 6, color: P.cyan, backgroundColor: P.t12),
             ),
             const SizedBox(height: 6),
             Text(l.titre, maxLines: 2, overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: Colors.white70)),
+                style: TextStyle(fontSize: 12, color: P.t70)),
             const Spacer(),
             Align(
               alignment: Alignment.bottomRight,
@@ -244,7 +266,7 @@ class EcranAccueil extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
             child: Material(
-              color: carte,
+              color: P.carte,
               borderRadius: BorderRadius.circular(18),
               child: InkWell(
                 borderRadius: BorderRadius.circular(18),
@@ -253,12 +275,12 @@ class EcranAccueil extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: Colors.white10)),
+                      border: Border.all(color: P.t10)),
                   child: Column(children: [
                     CircleAvatar(
                         radius: 20,
                         backgroundColor: violet.withValues(alpha: 0.25),
-                        child: Icon(ic, color: Colors.white)),
+                        child: Icon(ic, color: P.t)),
                     const SizedBox(height: 8),
                     Text(t, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
                   ]),
@@ -302,7 +324,7 @@ class EcranAccueil extends StatelessWidget {
         Row(children: [
           Text.rich(TextSpan(children: [
             TextSpan(text: '$finis', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
-            TextSpan(text: '/$obj livres en $annee', style: const TextStyle(color: Colors.white70, fontSize: 16)),
+            TextSpan(text: '/$obj livres en $annee', style: TextStyle(color: P.t70, fontSize: 16)),
           ])),
           const Spacer(),
           Text('${(ratio * 100).round()} %', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
@@ -310,14 +332,14 @@ class EcranAccueil extends StatelessWidget {
         const SizedBox(height: 8),
         ClipRRect(
           borderRadius: BorderRadius.circular(6),
-          child: LinearProgressIndicator(value: ratio, minHeight: 10, color: cyan, backgroundColor: Colors.white12),
+          child: LinearProgressIndicator(value: ratio, minHeight: 10, color: P.cyan, backgroundColor: P.t12),
         ),
         const SizedBox(height: 10),
         Row(children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
-              color: (ecart >= 0 ? Colors.greenAccent : orange).withValues(alpha: 0.15),
+              color: (ecart >= 0 ? P.vert : orange).withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(20),
             ),
             child: Text(
@@ -326,14 +348,14 @@ class EcranAccueil extends StatelessWidget {
                   : ecart == 0
                       ? '→ Dans les temps'
                       : '↘ ${-ecart} livre${ecart < -1 ? 's' : ''} de retard',
-              style: TextStyle(color: ecart >= 0 ? Colors.greenAccent : orange, fontWeight: FontWeight.bold),
+              style: TextStyle(color: ecart >= 0 ? P.vert : orange, fontWeight: FontWeight.bold),
             ),
           ),
           const Spacer(),
           if (rythme != null)
-            Text('À ce rythme : ~$rythme', style: const TextStyle(color: Colors.white60)),
+            Text('À ce rythme : ~$rythme', style: TextStyle(color: P.t60)),
         ]),
-        const Divider(height: 28, color: Colors.white12),
+        Divider(height: 28, color: P.t12),
         Row(children: [
           _stat('Cette semaine', duree(semaine)),
           _stat('Au total', duree(donnees.secondesTotal)),
@@ -346,7 +368,7 @@ class EcranAccueil extends StatelessWidget {
   Widget _stat(String t, String v) => Expanded(
         child: Column(children: [
           Text(v, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-          Text(t, style: const TextStyle(color: Colors.white54, fontSize: 12)),
+          Text(t, style: TextStyle(color: P.t54, fontSize: 12)),
         ]),
       );
 
@@ -382,18 +404,18 @@ class EcranAccueil extends StatelessWidget {
     final totalMois = donnees.secondesDepuis(premier);
     showModalBottomSheet(
       context: context,
-      backgroundColor: carte,
+      backgroundColor: P.carte,
       builder: (ctx) => SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(20),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text('${_mois[m.month - 1][0].toUpperCase()}${_mois[m.month - 1].substring(1)} ${m.year}',
                 style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            Text('${duree(totalMois)} d\'écoute ce mois-ci', style: const TextStyle(color: Colors.white60)),
+            Text('${duree(totalMois)} d\'écoute ce mois-ci', style: TextStyle(color: P.t60)),
             const SizedBox(height: 14),
             Row(children: [
               for (final j in _jours)
-                Expanded(child: Center(child: Text(j, style: const TextStyle(color: Colors.white54)))),
+                Expanded(child: Center(child: Text(j, style: TextStyle(color: P.t54)))),
             ]),
             const SizedBox(height: 6),
             GridView.count(
@@ -413,8 +435,8 @@ class EcranAccueil extends StatelessWidget {
                         shape: BoxShape.circle,
                         color: s >= 60
                             ? Color.lerp(orange.withValues(alpha: 0.45), orange, intensite)
-                            : Colors.white10,
-                        border: d == m.day ? Border.all(color: Colors.white, width: 2) : null,
+                            : P.t10,
+                        border: d == m.day ? Border.all(color: P.t, width: 2) : null,
                       ),
                       alignment: Alignment.center,
                       child: Text('$d', style: const TextStyle(fontSize: 12)),
@@ -429,60 +451,11 @@ class EcranAccueil extends StatelessWidget {
   }
 
   void _trophees(BuildContext context) {
-    final heures = donnees.secondesTotal / 3600;
-    final finis = donnees.livres.where((l) => l.termineLe != null).length;
-    final citations = donnees.carnet.where((n) => n.type == TypeNote.citation).length;
-    final liste = [
-      (Icons.library_add, 'Premier livre', 'Importer un livre', donnees.livres.isNotEmpty),
-      (Icons.headphones, 'Première heure', '1 h d\'écoute au total', heures >= 1),
-      (Icons.local_fire_department, 'Flamme de 3 jours', 'Série de 3 jours', donnees.record >= 3),
-      (Icons.whatshot, 'Semaine en feu', 'Série de 7 jours', donnees.record >= 7),
-      (Icons.auto_stories, 'Livre terminé', 'Finir un livre', finis >= 1),
-      (Icons.format_quote, 'Collectionneur', '10 citations au carnet', citations >= 10),
-      (Icons.timer, 'Grand lecteur', '10 h d\'écoute', heures >= 10),
-      (Icons.military_tech, 'Bibliothécaire', '5 livres terminés', finis >= 5),
-      (Icons.local_fire_department, 'Flamme éternelle', 'Série de 30 jours', donnees.record >= 30),
-    ];
-    final gagnes = liste.where((t) => t.$4).length;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: carte,
-      isScrollControlled: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('Trophées · $gagnes/${liste.length}',
-                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 16),
-            GridView.count(
-              crossAxisCount: 3,
-              shrinkWrap: true,
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 8,
-              childAspectRatio: 0.8,
-              physics: const NeverScrollableScrollPhysics(),
-              children: [
-                for (final (ic, nom, condition, ok) in liste)
-                  Column(children: [
-                    CircleAvatar(
-                      radius: 28,
-                      backgroundColor: ok ? orange.withValues(alpha: 0.25) : Colors.white10,
-                      child: Icon(ic, size: 30, color: ok ? orange : Colors.white24),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(nom,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: ok ? Colors.white : Colors.white38)),
-                    Text(condition,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 10, color: Colors.white38)),
-                  ]),
-              ],
-            ),
-          ]),
-        ),
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ListenableBuilder(
+        listenable: donnees,
+        builder: (_, _) => EcranTrophees(donnees: donnees),
       ),
-    );
+    ));
   }
 }

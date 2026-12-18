@@ -132,17 +132,20 @@ class Reglages {
   double vitesse;
   double taillePolice;
   bool filtrerEntetes;
-  Reglages({this.vitesse = 1.0, this.taillePolice = 18, this.filtrerEntetes = true});
+  String theme; // 'auto', 'clair' ou 'sombre'
+  Reglages({this.vitesse = 1.0, this.taillePolice = 18, this.filtrerEntetes = true, this.theme = 'auto'});
 
   Map<String, dynamic> toJson() => {
         'vitesse': vitesse,
         'taillePolice': taillePolice,
         'filtrerEntetes': filtrerEntetes,
+        'theme': theme,
       };
   factory Reglages.fromJson(Map<String, dynamic> j) => Reglages(
         vitesse: (j['vitesse'] as num?)?.toDouble() ?? 1.0,
         taillePolice: (j['taillePolice'] as num?)?.toDouble() ?? 18,
         filtrerEntetes: j['filtrerEntetes'] ?? true,
+        theme: j['theme'] ?? 'auto',
       );
 }
 
@@ -155,6 +158,11 @@ class Donnees extends ChangeNotifier {
   /// Secondes d'écoute par jour (« 2026-12-18 » → 1260).
   Map<String, int> ecoute = {};
   int objectifAnnuel = 12;
+  int objectifJour = 15; // minutes
+  /// Exploits ponctuels (oiseau de nuit, lève-tôt, vitesse…).
+  Set<String> exploits = {};
+  /// Trophées déjà annoncés à l'utilisateur.
+  Set<String> trophesVus = {};
 
   Directory get dossierLivres => Directory(p.join(_dossier.path, 'livres'));
 
@@ -171,6 +179,9 @@ class Donnees extends ChangeNotifier {
     if (st is Map) {
       ecoute = (st['ecoute'] as Map? ?? {}).map((k, v) => MapEntry('$k', (v as num).toInt()));
       objectifAnnuel = (st['objectifAnnuel'] as num?)?.toInt() ?? 12;
+      objectifJour = (st['objectifJour'] as num?)?.toInt() ?? 15;
+      exploits = ((st['exploits'] as List?) ?? []).cast<String>().toSet();
+      trophesVus = ((st['trophesVus'] as List?) ?? []).cast<String>().toSet();
     }
     final r = await _lire('reglages.json');
     if (r is Map<String, dynamic>) reglages = Reglages.fromJson(r);
@@ -216,12 +227,27 @@ class Donnees extends ChangeNotifier {
       '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   Future<void> sauverStats() async {
-    await _ecrire('stats.json', {'ecoute': ecoute, 'objectifAnnuel': objectifAnnuel});
+    await _ecrire('stats.json', {
+      'ecoute': ecoute,
+      'objectifAnnuel': objectifAnnuel,
+      'objectifJour': objectifJour,
+      'exploits': exploits.toList(),
+      'trophesVus': trophesVus.toList(),
+    });
     notifyListeners();
   }
 
   DateTime _derniereSauvegardeStats = DateTime(2000);
   void ajouterEcoute(int secondes) {
+    final maintenant = DateTime.now();
+    if (maintenant.hour < 5) exploits.add('nuit');
+    if (maintenant.hour >= 5 && maintenant.hour < 7) exploits.add('matin');
+    if (reglages.vitesse >= 1.5) exploits.add('vitesse');
+    if (reglages.vitesse <= 0.8) exploits.add('lent');
+    if (maintenant.weekday == DateTime.sunday &&
+        jourActif(maintenant.subtract(const Duration(days: 1)))) {
+      exploits.add('weekend');
+    }
     final j = jour(DateTime.now());
     ecoute[j] = (ecoute[j] ?? 0) + secondes;
     if (DateTime.now().difference(_derniereSauvegardeStats).inSeconds >= 30) {

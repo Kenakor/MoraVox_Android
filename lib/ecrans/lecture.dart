@@ -289,7 +289,7 @@ class _EcranLectureState extends State<EcranLecture> {
                 ),
                 const SizedBox(height: 24),
                 Text(lecteur.etatMoteur,
-                    style: const TextStyle(color: Colors.white54)),
+                    style: TextStyle(color: P.t54)),
               ]),
             ),
           );
@@ -304,7 +304,7 @@ class _EcranLectureState extends State<EcranLecture> {
               TextButton(
                 onPressed: _allerAPage,
                 child: Text('p. ${lecteur.pageCourante}/${l.nbPages}',
-                    style: const TextStyle(color: cyan)),
+                    style: TextStyle(color: P.cyan)),
               ),
             ],
             bottom: PreferredSize(
@@ -312,8 +312,8 @@ class _EcranLectureState extends State<EcranLecture> {
               child: LinearProgressIndicator(
                 value: c.phrases.isEmpty ? 0 : (lecteur.index + 1) / c.phrases.length,
                 minHeight: 3,
-                color: cyan,
-                backgroundColor: Colors.white10,
+                color: P.cyan,
+                backgroundColor: P.t10,
               ),
             ),
           ),
@@ -349,8 +349,8 @@ class _EcranLectureState extends State<EcranLecture> {
                               padding: const EdgeInsets.only(top: 6, bottom: 2),
                               child: Text('page ${c.pages[debut]}',
                                   textAlign: TextAlign.right,
-                                  style: const TextStyle(
-                                      color: Colors.white30, fontSize: 11)),
+                                  style: TextStyle(
+                                      color: P.t30, fontSize: 11)),
                             ),
                           _BlocTexte(
                             phrases: c.phrases,
@@ -384,7 +384,7 @@ class _EcranLectureState extends State<EcranLecture> {
               ]),
             ),
             Container(
-              color: carte,
+              color: P.carte,
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 if (!lecteur.moteurPret || lecteur.enPreparation)
@@ -392,7 +392,7 @@ class _EcranLectureState extends State<EcranLecture> {
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Text(
                         lecteur.moteurPret ? 'Préparation de la voix…' : lecteur.etatMoteur,
-                        style: const TextStyle(fontSize: 12, color: Colors.white54)),
+                        style: TextStyle(fontSize: 12, color: P.t54)),
                   ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -486,22 +486,22 @@ class _BlocTexteState extends State<_BlocTexte> {
       spans.add(TextSpan(
         text: t,
         style: TextStyle(
-          color: active ? Colors.white : Colors.white70,
+          color: active ? P.t : P.t70,
           backgroundColor: active ? violet.withValues(alpha: 0.45) : null,
           decoration: active ? TextDecoration.underline : null,
-          decorationColor: cyan,
+          decorationColor: P.cyan,
           decorationThickness: 2,
         ),
       ));
     }
     final style = widget.sommaire
-        ? TextStyle(fontSize: widget.taille * 0.85, height: 1.3, color: cyan)
+        ? TextStyle(fontSize: widget.taille * 0.85, height: 1.3, color: P.cyan)
         : widget.titre
         ? TextStyle(
             fontSize: widget.taille * 1.3,
             fontWeight: FontWeight.bold,
             height: 1.3,
-            color: Colors.white)
+            color: P.t)
         : TextStyle(fontSize: widget.taille, height: 1.5);
     return GestureDetector(
       behavior: HitTestBehavior.opaque,

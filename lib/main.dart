@@ -11,6 +11,7 @@ import 'ecrans/lecture.dart';
 import 'ecrans/reglages.dart';
 import 'lecteur.dart';
 import 'theme.dart';
+import 'trophees.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,18 +36,53 @@ Future<void> main() async {
   runApp(MoraVoxApp(donnees: donnees, lecteur: lecteur));
 }
 
-class MoraVoxApp extends StatelessWidget {
+class MoraVoxApp extends StatefulWidget {
   final Donnees donnees;
   final Lecteur lecteur;
   const MoraVoxApp({super.key, required this.donnees, required this.lecteur});
 
   @override
+  State<MoraVoxApp> createState() => _MoraVoxAppState();
+}
+
+class _MoraVoxAppState extends State<MoraVoxApp> with WidgetsBindingObserver {
+  String _themeAffiche = '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.donnees.addListener(_surDonnees);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.donnees.removeListener(_surDonnees);
+    super.dispose();
+  }
+
+  // Thème « automatique » : suit le réglage clair/sombre du téléphone.
+  @override
+  void didChangePlatformBrightness() => setState(() {});
+
+  void _surDonnees() {
+    if (widget.donnees.reglages.theme != _themeAffiche) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final r = widget.donnees.reglages.theme;
+    _themeAffiche = r;
+    final systemeClair =
+        WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.light;
+    final clair = r == 'clair' || (r == 'auto' && systemeClair);
     return MaterialApp(
       title: 'MoraVox',
       debugShowCheckedModeBanner: false,
-      theme: themeMoraVox(),
-      home: Accueil(donnees: donnees, lecteur: lecteur),
+      theme: themeMoraVox(clair),
+      // Reconstruit tous les écrans avec la nouvelle palette.
+      home: Accueil(key: ValueKey(clair), donnees: widget.donnees, lecteur: widget.lecteur),
     );
   }
 }
@@ -61,9 +97,67 @@ class Accueil extends StatefulWidget {
 }
 
 class _AccueilState extends State<Accueil> {
-  int _onglet = 0;
+  static int _ongletMemorise = 0;
+  int _onglet = _ongletMemorise;
+  Set<String>? _connus;
 
-  void _aller(int i) => setState(() => _onglet = i);
+  @override
+  void initState() {
+    super.initState();
+    widget.donnees.addListener(_verifierTrophees);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _verifierTrophees());
+  }
+
+  @override
+  void dispose() {
+    widget.donnees.removeListener(_verifierTrophees);
+    super.dispose();
+  }
+
+  bool _annonceOuverte = false;
+  void _verifierTrophees() {
+    final d = widget.donnees;
+    final obtenus = trophesObtenus(d);
+    if (_connus != null && obtenus.length == _connus!.length) return;
+    _connus = obtenus;
+    final nouveaux = obtenus.difference(d.trophesVus).toList();
+    if (nouveaux.isEmpty || _annonceOuverte || !mounted) return;
+    d.trophesVus.addAll(nouveaux);
+    d.sauverStats();
+    _annonceOuverte = true;
+    final n = niveau(d);
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.emoji_events, size: 48, color: Color(0xFFFFC83D)),
+        title: Text(nouveaux.length == 1 ? 'Trophée débloqué !' : '${nouveaux.length} trophées débloqués !',
+            textAlign: TextAlign.center),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            for (final id in nouveaux.take(8))
+              Builder(builder: (_) {
+                final (nom, desc, ic, coul) = descriptionTrophee(id);
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: CircleAvatar(
+                      backgroundColor: coul.withValues(alpha: 0.2), child: Icon(ic, color: coul)),
+                  title: Text(nom, style: const TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: Text(desc),
+                );
+              }),
+            if (nouveaux.length > 8) Text('… et ${nouveaux.length - 8} autres'),
+            const SizedBox(height: 8),
+            Text('Niveau ${n.niveau} · ${n.titre}', style: const TextStyle(fontWeight: FontWeight.w600)),
+          ]),
+        ),
+        actions: [
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('Super !')),
+        ],
+      ),
+    ).then((_) => _annonceOuverte = false);
+  }
+
+  void _aller(int i) => setState(() => _onglet = _ongletMemorise = i);
 
   @override
   Widget build(BuildContext context) {
@@ -83,7 +177,6 @@ class _AccueilState extends State<Accueil> {
       bottomNavigationBar: NavigationBar(
         selectedIndex: _onglet,
         onDestinationSelected: _aller,
-        indicatorColor: violet.withValues(alpha: 0.4),
         labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
         destinations: const [
           NavigationDestination(

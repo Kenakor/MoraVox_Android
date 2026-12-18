@@ -165,14 +165,14 @@ class _EcranCarnetState extends State<EcranCarnet> {
             child: const Icon(Icons.add),
           ),
           body: notes.isEmpty
-              ? const Center(
+              ? Center(
                   child: Padding(
                     padding: EdgeInsets.all(32),
                     child: Text(
                       'Ton carnet est vide.\n\nPendant la lecture, appuie longuement sur une phrase pour '
                       'la garder comme citation, poser un signet ou noter un mot.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 16, color: Colors.white70),
+                      style: TextStyle(fontSize: 16, color: P.t70),
                     ),
                   ),
                 )
@@ -186,9 +186,9 @@ class _EcranCarnetState extends State<EcranCarnet> {
                       if (n.page != null) 'p. ${n.page}',
                     ].join(' · ');
                     return Card(
-                      color: carte,
+                      color: P.carte,
                       child: ListTile(
-                        leading: Icon(_icones[n.type], color: cyan),
+                        leading: Icon(_icones[n.type], color: P.cyan),
                         title: Text(n.texte,
                             maxLines: n.type == TypeNote.citation ? 6 : 3,
                             overflow: TextOverflow.ellipsis,

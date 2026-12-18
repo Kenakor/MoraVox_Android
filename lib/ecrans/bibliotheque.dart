@@ -195,14 +195,14 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
             label: const Text('Importer un PDF'),
           ),
           body: widget.donnees.livres.isEmpty
-              ? const Center(
+              ? Center(
                   child: Padding(
                     padding: EdgeInsets.all(32),
                     child: Text(
                       'Ta bibliothèque est vide.\n\nAppuie sur « Importer un PDF » et choisis un livre '
                       'dans ton téléphone (Téléchargements, Drive…).',
                       textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 16, color: Colors.white70),
+                      style: TextStyle(fontSize: 16, color: P.t70),
                     ),
                   ),
                 )
@@ -213,11 +213,11 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
                     final l = livres[i];
                     final enCours = widget.lecteur.livre?.id == l.id;
                     return Card(
-                      color: carte,
+                      color: P.carte,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(12),
                         side: BorderSide(
-                            color: enCours ? cyan : Colors.transparent),
+                            color: enCours ? P.cyan : Colors.transparent),
                       ),
                       child: ListTile(
                         contentPadding: const EdgeInsets.symmetric(
@@ -231,14 +231,14 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
                             const SizedBox(height: 6),
                             LinearProgressIndicator(
                                 value: l.progression,
-                                color: cyan,
-                                backgroundColor: Colors.white12),
+                                color: P.cyan,
+                                backgroundColor: P.t12),
                             const SizedBox(height: 4),
                             Text(
                                 '${(l.progression * 100).round()} % · ${l.nbPages} pages'),
                             if (l.formatImport < 2)
-                              const Text('Ancien import : ⋮ puis « Réimporter »',
-                                  style: TextStyle(color: cyan, fontSize: 12)),
+                              Text('Ancien import : ⋮ puis « Réimporter »',
+                                  style: TextStyle(color: P.cyan, fontSize: 12)),
                           ],
                         ),
                         trailing: IconButton(

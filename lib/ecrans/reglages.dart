@@ -22,7 +22,7 @@ class EcranReglages extends StatelessWidget {
             children: [
               const _Titre('Voix'),
               ListTile(
-                leading: const Icon(Icons.record_voice_over, color: cyan),
+                leading: Icon(Icons.record_voice_over, color: P.cyan),
                 title: const Text('Siwis (française, hors ligne)'),
                 subtitle: Text(lecteur.etatMoteur),
               ),
@@ -42,6 +42,39 @@ class EcranReglages extends StatelessWidget {
                 ),
               ),
               const _Titre('Affichage'),
+              ListTile(
+                title: const Text('Thème'),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'clair', icon: Icon(Icons.light_mode), label: Text('Clair')),
+                      ButtonSegment(value: 'sombre', icon: Icon(Icons.dark_mode), label: Text('Sombre')),
+                      ButtonSegment(value: 'auto', icon: Icon(Icons.brightness_auto), label: Text('Auto')),
+                    ],
+                    selected: {r.theme},
+                    onSelectionChanged: (v) {
+                      r.theme = v.first;
+                      donnees.sauverReglages();
+                    },
+                  ),
+                ),
+              ),
+              ListTile(
+                title: Text('Objectif du jour : ${donnees.objectifJour} min d\'écoute'),
+                subtitle: Slider(
+                  value: donnees.objectifJour.toDouble(),
+                  min: 5,
+                  max: 120,
+                  divisions: 23,
+                  label: '${donnees.objectifJour} min',
+                  onChanged: (v) {
+                    donnees.objectifJour = v.round();
+                    donnees.rafraichir();
+                  },
+                  onChangeEnd: (_) => donnees.sauverStats(),
+                ),
+              ),
               ListTile(
                 title: Text('Taille du texte : ${r.taillePolice.round()}'),
                 subtitle: Slider(
