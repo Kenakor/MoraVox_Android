@@ -374,3 +374,27 @@ String pourLaVoix(String phrase) {
   t = t.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
   return t;
 }
+
+/// Coupe une longue phrase en morceaux à dire l'un après l'autre, aux
+/// ponctuations (; : , –), pour que la voix commence plus vite. Une phrase
+/// courte reste entière.
+List<String> decouperPourVoix(String phrase, {int max = 160}) {
+  final t = phrase.trim();
+  if (t.length <= max) return [t];
+  // Coupures possibles : après « ; », « : », « , » ou avant un tiret d'incise.
+  final coupes = <int>[];
+  for (final m in RegExp(r'[;:,](?=\s)|\s(?=[–—]\s)').allMatches(t)) {
+    coupes.add(m.end);
+  }
+  // La coupure la plus proche du milieu, sans morceau trop court.
+  int? meilleure;
+  for (final c in coupes) {
+    if (c < 40 || t.length - c < 40) continue;
+    if (meilleure == null || (c - t.length / 2).abs() < (meilleure - t.length / 2).abs()) meilleure = c;
+  }
+  if (meilleure == null) return [t];
+  return [
+    ...decouperPourVoix(t.substring(0, meilleure), max: max),
+    ...decouperPourVoix(t.substring(meilleure), max: max),
+  ];
+}

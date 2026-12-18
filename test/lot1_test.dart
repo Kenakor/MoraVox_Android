@@ -47,6 +47,20 @@ void main() {
     });
   });
 
+  test('longues phrases coupées pour la voix, courtes intactes', () {
+    expect(decouperPourVoix('Une phrase courte, avec une virgule.'), ['Une phrase courte, avec une virgule.']);
+    const longue = 'Pendant la Seconde Guerre punique, le grand général carthaginois Hannibal causa des ravages '
+        'en marchant sur Rome ; les Romains, terrifiés, levèrent armée sur armée, mais aucune ne put l’arrêter '
+        'avant que Fabius, surnommé le Temporisateur, ne choisisse de l’user lentement.';
+    final m = decouperPourVoix(longue);
+    expect(m.length, greaterThan(1));
+    expect(m.join(' '), longue);
+    expect(m.every((x) => x.length <= 160 && x.length >= 40), isTrue);
+    // Sans ponctuation où couper : on garde tout.
+    final sans = 'mot ' * 60;
+    expect(decouperPourVoix(sans), [sans.trim()]);
+  });
+
   test('intertitre en capitales séparé du texte, sans avaler la suite', () {
     final lignes = <Ligne>[];
     var y = 43.0;

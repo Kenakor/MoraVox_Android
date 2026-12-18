@@ -134,7 +134,8 @@ class Reglages {
   bool filtrerEntetes;
   String theme; // 'auto', 'clair' ou 'sombre'
   bool modePage; // lecture : vraie page du PDF au lieu du texte remis en forme
-  Reglages({this.vitesse = 1.0, this.taillePolice = 18, this.filtrerEntetes = true, this.theme = 'auto', this.modePage = false});
+  String voix; // 'siwis' ou 'tom'
+  Reglages({this.vitesse = 1.0, this.taillePolice = 18, this.filtrerEntetes = true, this.theme = 'auto', this.modePage = false, this.voix = 'siwis'});
 
   Map<String, dynamic> toJson() => {
         'vitesse': vitesse,
@@ -142,6 +143,7 @@ class Reglages {
         'filtrerEntetes': filtrerEntetes,
         'theme': theme,
         'modePage': modePage,
+        'voix': voix,
       };
   factory Reglages.fromJson(Map<String, dynamic> j) => Reglages(
         vitesse: (j['vitesse'] as num?)?.toDouble() ?? 1.0,
@@ -149,6 +151,7 @@ class Reglages {
         filtrerEntetes: j['filtrerEntetes'] ?? true,
         theme: j['theme'] ?? 'auto',
         modePage: j['modePage'] ?? false,
+        voix: j['voix'] ?? 'siwis',
       );
 }
 

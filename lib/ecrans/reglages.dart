@@ -6,6 +6,7 @@ import '../lecteur.dart';
 import '../mise_a_jour.dart';
 import '../signalement.dart';
 import '../theme.dart';
+import '../tts_engine.dart' show toutesLesVoix;
 
 class EcranReglages extends StatelessWidget {
   final Donnees donnees;
@@ -24,11 +25,25 @@ class EcranReglages extends StatelessWidget {
             padding: const EdgeInsets.all(8),
             children: [
               const _Titre('Voix'),
-              ListTile(
-                leading: Icon(Icons.record_voice_over, color: P.cyan),
-                title: const Text('Siwis (française, hors ligne)'),
-                subtitle: Text(lecteur.etatMoteur),
-              ),
+              for (final v in toutesLesVoix)
+                ListTile(
+                  key: Key('voix-${v.id}'),
+                  leading: Icon(
+                      lecteur.moteur.voix.id == v.id ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      color: lecteur.moteur.voix.id == v.id ? P.cyan : null),
+                  title: Text('${v.nom} : ${v.description}'),
+                  subtitle: lecteur.moteur.voix.id == v.id
+                      ? Text('Hors ligne · ${lecteur.etatMoteur}')
+                      : const Text('Hors ligne'),
+                  trailing: lecteur.moteur.voix.id == v.id && lecteur.moteurPret
+                      ? IconButton(
+                          key: Key('essai-${v.id}'),
+                          tooltip: 'Écouter un exemple',
+                          icon: const Icon(Icons.volume_up),
+                          onPressed: () => lecteur.direExemple())
+                      : null,
+                  onTap: () => lecteur.changerVoix(v.id),
+                ),
               ListTile(
                 title: Text('Vitesse de lecture : ×${r.vitesse.toStringAsFixed(1)}'),
                 subtitle: Slider(

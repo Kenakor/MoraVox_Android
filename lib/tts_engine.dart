@@ -19,15 +19,23 @@ import 'prononciation.dart';
 
 /// Une voix embarquée dans l'APK.
 class Voix {
+  final String id; // nom court enregistré dans les réglages
   final String nom;
+  final String description;
   final String dossierAsset; // ex. assets/voix/siwis
   final String fichierModele; // ex. fr_FR-siwis-medium.onnx
   final String langueEspeak; // ex. fr
-  const Voix(this.nom, this.dossierAsset, this.fichierModele,
-      [this.langueEspeak = 'fr']);
+  /// Volume : certaines voix sortent nettement plus bas que d'autres.
+  final double gain;
+  const Voix(this.id, this.nom, this.description, this.dossierAsset, this.fichierModele,
+      {this.langueEspeak = 'fr', this.gain = 1.0});
 }
 
-const voixSiwis = Voix('Siwis', 'assets/voix/siwis', 'fr_FR-siwis-medium.onnx');
+const voixSiwis = Voix('siwis', 'Siwis', 'Voix de femme, claire', 'assets/voix/siwis', 'fr_FR-siwis-medium.onnx');
+// Tom sort environ 3 fois moins fort que Siwis (mesuré : 0,026 contre 0,080).
+const voixTom = Voix('tom', 'Tom', 'Voix d\'homme, posée', 'assets/voix/tom', 'fr_FR-tom-medium.onnx', gain: 3.0);
+const toutesLesVoix = [voixSiwis, voixTom];
+Voix voixParId(String id) => toutesLesVoix.firstWhere((v) => v.id == id, orElse: () => voixSiwis);
 
 /// Résultat d'une phrase synthétisée.
 class PhraseAudio {
@@ -76,7 +84,7 @@ class TtsEngine {
     recu.listen((msg) {
       if (msg is SendPort) {
         _versWorker = msg;
-        msg.send({'model': modele, 'tokens': tokens});
+        msg.send({'model': modele, 'tokens': tokens, 'gain': voix.gain});
       } else if (msg is String && msg == 'pret') {
         pret.complete();
       } else if (msg is Map && msg['erreur'] != null && !pret.isCompleted) {
@@ -143,12 +151,14 @@ class TtsEngine {
     final recu = ReceivePort();
     versPrincipal.send(recu.sendPort);
     sherpa.OfflineTts? tts;
+    var gain = 1.0;
 
     recu.listen((msg) {
       if (msg is! Map) return;
       if (msg['model'] != null) {
         try {
           sherpa.initBindings();
+          gain = (msg['gain'] as num?)?.toDouble() ?? 1.0;
           tts = sherpa.OfflineTts(sherpa.OfflineTtsConfig(
             model: sherpa.OfflineTtsModelConfig(
               vits: sherpa.OfflineTtsVitsModelConfig(
@@ -185,6 +195,11 @@ class TtsEngine {
         final pause = ((msg['pause'] as num?)?.toDouble() ?? 0) * audio.sampleRate;
         final samples = Float32List(audio.samples.length + pause.round())
           ..setRange(0, audio.samples.length, audio.samples);
+        if (gain != 1.0) {
+          for (var k = 0; k < audio.samples.length; k++) {
+            samples[k] = (samples[k] * gain).clamp(-1.0, 1.0);
+          }
+        }
         versPrincipal.send({
           'id': id,
           'samples': TransferableTypedData.fromList([samples]),

@@ -12,6 +12,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:just_audio_background/just_audio_background.dart';
 
 import 'donnees.dart';
+import 'prononciation.dart' show decouperPourVoix;
 import 'tts_engine.dart';
 
 /// Journal du lecteur (visible seulement en mode test/débogage).
@@ -23,7 +24,14 @@ class Lecteur extends ChangeNotifier {
   final Donnees donnees;
   Lecteur(this.donnees);
 
-  final TtsEngine moteur = TtsEngine(voixSiwis);
+  late TtsEngine moteur = TtsEngine(voixParId(donnees.reglages.voix));
+
+  /// Temps de calcul et durée du son produits (pour mesurer la fluidité).
+  double secondesCalcul = 0, secondesAudio = 0;
+
+  /// Délai entre « lire » et le premier son de la dernière lecture lancée.
+  Duration? delaiPremierSon;
+  DateTime? _demandeLecture;
   final AudioPlayer _player = AudioPlayer();
 
   String etatMoteur = 'Chargement de la voix…';
@@ -44,6 +52,7 @@ class Lecteur extends ChangeNotifier {
   int _nettoyeJusqua = 0;
   int? _reprendreA; // élément où reprendre après une attente de calcul
   bool _chargement = false;
+  bool _exemple = false; // un exemple de voix joue (pas un livre)
 
   Timer? _compteur;
 
@@ -67,18 +76,66 @@ class Lecteur extends ChangeNotifier {
     _player.currentIndexStream.listen(_surChangementElement);
     _player.playerStateStream.listen(_surEtatLecteur);
 
+    await _demarrerMoteur();
+  }
+
+  Future<void> _demarrerMoteur() async {
     try {
       await moteur.init((e) {
         etatMoteur = e;
         notifyListeners();
       });
       moteurPret = true;
+      erreurMoteur = null;
       etatMoteur = 'Voix prête';
     } catch (e) {
       erreurMoteur = '$e';
       etatMoteur = 'Erreur de la voix : $e';
     }
     notifyListeners();
+  }
+
+  /// Fait entendre la voix choisie (Réglages).
+  Future<void> direExemple() async {
+    if (!moteurPret) return;
+    await arreter();
+    final a = await moteur.synthetiser(
+      'Bonjour, je suis ${moteur.voix.nom}. Voici comment je lirai vos livres, au quinzième siècle comme aujourd\'hui.',
+      vitesse: donnees.reglages.vitesse,
+    );
+    if (a == null) return;
+    _exemple = true;
+    try {
+      await _player.setAudioSource(
+        AudioSource.file(
+          a.cheminWav,
+          tag: MediaItem(id: a.cheminWav, title: 'Exemple de voix', artist: 'MoraVox'),
+        ),
+      );
+      await _player.play(); // se termine à la fin de l'exemple
+      await _player.stop();
+    } catch (_) {
+      // exemple interrompu : rien à faire
+    } finally {
+      _exemple = false;
+      _supprimer(a.cheminWav);
+    }
+  }
+
+  /// Change de voix (Siwis, Tom…) ; si on lisait, on reprend à la même phrase.
+  Future<void> changerVoix(String id) async {
+    if (id == moteur.voix.id && moteurPret) return;
+    final relancer = enLecture;
+    final ici = index;
+    await arreter();
+    donnees.reglages.voix = id;
+    await donnees.sauverReglages();
+    moteurPret = false;
+    moteur.fermer();
+    moteur = TtsEngine(voixParId(id));
+    notifyListeners();
+    await _demarrerMoteur();
+    if (relancer && moteurPret) lire(ici);
   }
 
   int get nbPhrases => contenu?.phrases.length ?? 0;
@@ -133,6 +190,7 @@ class Lecteur extends ChangeNotifier {
     if (contenu == null || !moteurPret) return;
     final s = ++_session;
     final cible = depuis.clamp(0, nbPhrases - 1);
+    _demandeLecture = DateTime.now();
     index = cible;
     enLecture = true;
     enPreparation = true;
@@ -212,67 +270,78 @@ class Lecteur extends ChangeNotifier {
     if (_pompeSession == s) return;
     _pompeSession = s;
     try {
-      while (s == _session &&
-          contenu != null &&
-          _prochaine < contenu!.phrases.length) {
+      while (s == _session && contenu != null && _prochaine < contenu!.phrases.length) {
         final courant = _player.currentIndex ?? 0;
         if (_indices.length - 1 - courant >= 4) break; // 4 phrases d'avance
         final i = _prochaine++;
         final c = contenu!;
         final l = livre!;
         if (i < c.roles.length && c.roles[i] >= 3) continue; // sommaire : pas lu
-        PhraseAudio? audio;
-        try {
-          audio = await moteur.synthetiser(c.phrases[i],
-              vitesse: donnees.reglages.vitesse, pauseApres: _pause(c, i));
-        } catch (e) {
-          _log('synthèse impossible phrase $i : $e');
-          audio = null; // phrase impossible à dire : on passe
-        }
-        if (s != _session) {
-          if (audio != null) _supprimer(audio.cheminWav);
-          return;
-        }
-        if (audio == null) {
-          _log('phrase $i sans audio');
-          continue;
-        }
-        final source = AudioSource.file(
-          audio.cheminWav,
-          tag: MediaItem(
-            id: audio.cheminWav,
-            title: l.titre,
-            album: 'Page ${c.pages[i]} sur ${l.nbPages}',
-            artist: 'MoraVox',
-          ),
-        );
-        _indices.add(i);
-        _fichiers.add(audio.cheminWav);
-        _log('ajout phrase $i en position ${_indices.length - 1} (lecteur: ${_player.currentIndex}, ${_player.processingState.name})');
-        try {
-          if (_indices.length == 1) {
-            // Pendant le chargement, le lecteur audio signale « prêt, en
-            // pause » : ce n'est pas une pause demandée par l'utilisateur.
-            _chargement = true;
-            await _player.setAudioSources([source]);
-            if (s == _session && enLecture) _player.play();
-          } else {
-            await _player.addAudioSource(source);
-            // La lecture attendait cette phrase : on repart exactement d'elle
-            // (une seule fois, pour ne jamais sauter de phrase).
-            final reprise = _reprendreA;
-            if (reprise != null && reprise < _indices.length && s == _session && enLecture) {
-              _reprendreA = null;
-              _log('reprise à la position $reprise');
-              _chargement = true;
-              await _player.seek(Duration.zero, index: reprise);
-              if (s == _session && enLecture) _player.play();
-            }
+        // Une longue phrase est calculée en plusieurs morceaux : le premier
+        // se fait entendre sans attendre la fin du calcul des suivants.
+        final morceaux = decouperPourVoix(c.phrases[i]);
+        for (var m = 0; m < morceaux.length; m++) {
+          final dernier = m == morceaux.length - 1;
+          PhraseAudio? audio;
+          try {
+            audio = await moteur.synthetiser(
+              morceaux[m],
+              vitesse: donnees.reglages.vitesse,
+              pauseApres: dernier ? _pause(c, i) : 0.05,
+            );
+          } catch (e) {
+            _log('synthèse impossible phrase $i : $e');
+            audio = null; // phrase impossible à dire : on passe
           }
-        } on PlayerInterruptedException {
-          return; // un autre passage a été choisi pendant le chargement
-        } finally {
-          _chargement = false;
+          if (s != _session) {
+            if (audio != null) _supprimer(audio.cheminWav);
+            return;
+          }
+          if (audio == null) {
+            _log('phrase $i sans audio');
+            continue;
+          }
+          secondesCalcul += audio.dureeCalcul;
+          secondesAudio += audio.dureeAudio;
+          final source = AudioSource.file(
+            audio.cheminWav,
+            tag: MediaItem(
+              id: audio.cheminWav,
+              title: l.titre,
+              album: 'Page ${c.pages[i]} sur ${l.nbPages}',
+              artist: 'MoraVox',
+            ),
+          );
+          _indices.add(i);
+          _fichiers.add(audio.cheminWav);
+          _log(
+            'ajout phrase $i en position ${_indices.length - 1} (lecteur: ${_player.currentIndex}, ${_player.processingState.name})',
+          );
+          try {
+            if (_indices.length == 1) {
+              // Pendant le chargement, le lecteur audio signale « prêt, en
+              // pause » : ce n'est pas une pause demandée par l'utilisateur.
+              _chargement = true;
+              await _player.setAudioSources([source]);
+              if (s == _session && enLecture) _player.play();
+            } else {
+              await _player.addAudioSource(source);
+              // La lecture attendait cette phrase : on repart exactement d'elle
+              // (une seule fois, pour ne jamais sauter de phrase).
+              final reprise = _reprendreA;
+              if (reprise != null && reprise < _indices.length && s == _session && enLecture) {
+                _reprendreA = null;
+                _log('reprise à la position $reprise');
+                _chargement = true;
+                await _player.seek(Duration.zero, index: reprise);
+                if (s == _session && enLecture) _player.play();
+              }
+            }
+          } on PlayerInterruptedException {
+            return; // un autre passage a été choisi pendant le chargement
+          } finally {
+            _chargement = false;
+          }
         }
       }
     } finally {
@@ -288,10 +357,15 @@ class Lecteur extends ChangeNotifier {
   }
 
   void _surChangementElement(int? i) {
+    if (_exemple) return;
     _log('élément courant $i -> phrase ${i != null && i < _indices.length ? _indices[i] : '-'} (enLecture $enLecture)');
     if (i == null || i >= _indices.length || !enLecture) return;
     index = _indices[i];
     if (_player.playing) enPreparation = false;
+    if (_demandeLecture != null && _player.playing) {
+      delaiPremierSon = DateTime.now().difference(_demandeLecture!);
+      _demandeLecture = null;
+    }
     if (livre != null) donnees.memoriserPosition(livre!, index);
     // Effacer les fichiers audio déjà lus.
     if (i - 2 > _nettoyeJusqua) {
@@ -303,7 +377,10 @@ class Lecteur extends ChangeNotifier {
   }
 
   void _surEtatLecteur(PlayerState etat) {
-    _log('état ${etat.processingState.name} playing=${etat.playing} courant=${_player.currentIndex} file=${_indices.length}');
+    if (_exemple) return;
+    _log(
+      'état ${etat.processingState.name} playing=${etat.playing} courant=${_player.currentIndex} file=${_indices.length}',
+    );
     // Pause ou lecture demandée depuis l'écran de verrouillage. On compare
     // avec l'état RÉEL du lecteur audio, pas avec celui de l'événement :
     // un « prêt, pas encore en lecture » qui arrive juste après le
@@ -359,7 +436,11 @@ class Lecteur extends ChangeNotifier {
   double _pause(ContenuLivre c, int i) {
     final role = i < c.roles.length ? c.roles[i] : 0;
     final suivantTitre = i + 1 < c.roles.length && c.roles[i + 1] == 2;
-    var p = switch (role) { 2 => 1.0, 1 => 0.55, _ => 0.08 };
+    var p = switch (role) {
+      2 => 1.0,
+      1 => 0.55,
+      _ => 0.08,
+    };
     if (suivantTitre) p = p < 1.0 ? 1.0 : p;
     return p / donnees.reglages.vitesse.clamp(0.5, 2.0);
   }

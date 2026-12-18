@@ -36,6 +36,14 @@ jobs:
           cp vits-piper-fr_FR-siwis-medium/tokens.txt assets/voix/siwis/
           rm -rf siwis.tar.bz2 vits-piper-fr_FR-siwis-medium
 
+      - name: Télécharger la voix Tom
+        run: |
+          curl -sSL --retry 8 --retry-all-errors --retry-delay 15 --connect-timeout 30 -o tom.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-tom-medium.tar.bz2
+          tar xjf tom.tar.bz2
+          cp vits-piper-fr_FR-tom-medium/fr_FR-tom-medium.onnx assets/voix/tom/
+          cp vits-piper-fr_FR-tom-medium/tokens.txt assets/voix/tom/
+          rm -rf tom.tar.bz2 vits-piper-fr_FR-tom-medium
+
       - name: Activer l'accélération de l'émulateur
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -90,6 +98,14 @@ jobs:
           cp vits-piper-fr_FR-siwis-medium/tokens.txt assets/voix/siwis/
           rm -rf siwis.tar.bz2 vits-piper-fr_FR-siwis-medium
 
+      - name: Télécharger la voix Tom
+        run: |
+          curl -sSL --retry 8 --retry-all-errors --retry-delay 15 --connect-timeout 30 -o tom.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-tom-medium.tar.bz2
+          tar xjf tom.tar.bz2
+          cp vits-piper-fr_FR-tom-medium/fr_FR-tom-medium.onnx assets/voix/tom/
+          cp vits-piper-fr_FR-tom-medium/tokens.txt assets/voix/tom/
+          rm -rf tom.tar.bz2 vits-piper-fr_FR-tom-medium
+
       # La clé de signature est créée une seule fois, ici même, puis rangée
       # chiffrée dans le dépôt (android/moravox.jks.enc). Seul le secret
       # KEYSTORE_PASSWORD, choisi par Kena, permet de la déchiffrer.
@@ -129,6 +145,7 @@ jobs:
           unzip -p build/app/outputs/flutter-apk/app-arm64-v8a-release.apk lib/arm64-v8a/libapp.so > /tmp/libapp.so
           grep -q "Calendrier" /tmp/libapp.so || { echo "::error::L'APK ne contient pas l'interface MoraVox"; exit 1; }
           unzip -l build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep -q "fr_FR-siwis-medium.onnx" || { echo "::error::Voix Siwis absente de l'APK"; exit 1; }
+          unzip -l build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep -q "fr_FR-tom-medium.onnx" || { echo "::error::Voix Tom absente de l'APK"; exit 1; }
 
       - name: Récupérer les captures du test téléphone
         uses: actions/download-artifact@v4

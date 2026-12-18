@@ -179,6 +179,8 @@ void main() {
     expect(lecteur.fileAudio.first, i18, reason: 'première phrase envoyée au haut-parleur');
     final lues1 = await ecouter(t, lecteur, i18, 12);
     note('Toucher phrase 18 → lues : ${lues1.map((i) => c.phrases[i].split(',').first).toList()}');
+    note('Voix Siwis : premier son ${(lecteur.delaiPremierSon?.inMilliseconds ?? -1) / 1000} s après « Lire d\'ici », '
+        'calcul ${(lecteur.secondesAudio / lecteur.secondesCalcul).toStringAsFixed(1)} fois plus rapide que la lecture');
     rapport['passage1'] = lues1;
     await capture(t, '3-lecture-depuis-18');
 
@@ -346,6 +348,28 @@ void main() {
     note('Signalement enregistré : phrase « ${phraseDeTest(9).split(',').first} », type prononciation, '
         '${(sig.first['pages'] as List).length} pages brutes (${lignesBrutes.length} lignes) jointes');
     await effacerSignalements(donnees);
+
+    // 9. Voix d'homme (Tom) choisie dans Réglages : elle se charge et lit.
+    await lecteur.arreter();
+    await toucher(t, find.byIcon(Icons.tune_outlined).first);
+    await t.pumpAndSettle();
+    await toucher(t, find.byKey(const Key('voix-tom')));
+    await attendre(t, () => lecteur.moteurPret && lecteur.moteur.voix.id == 'tom', 'chargement de Tom', secondes: 180);
+    expect(donnees.reglages.voix, 'tom');
+    await capture(t, '12-voix-tom-choisie');
+    lecteur.secondesAudio = 0;
+    lecteur.secondesCalcul = 0;
+    await lecteur.ouvrirLivre(livre);
+    final i20 = indexDe(c, 20);
+    lecteur.lire(i20);
+    await t.pump(const Duration(milliseconds: 300));
+    final vuesTom = await ecouter(t, lecteur, i20, 10);
+    expect(vuesTom.length, greaterThanOrEqualTo(2), reason: 'Tom doit lire plusieurs phrases');
+    note('Voix Tom : lues ${vuesTom.map((i) => c.phrases[i].split(',').first).toList()}, premier son '
+        '${(lecteur.delaiPremierSon?.inMilliseconds ?? -1) / 1000} s, calcul '
+        '${(lecteur.secondesAudio / lecteur.secondesCalcul).toStringAsFixed(1)} fois plus rapide que la lecture');
+    await lecteur.arreter();
+    await lecteur.changerVoix('siwis');
 
     rapport['journal'] = journal;
     // Garder les captures déjà rangées dans reportData par takeScreenshot.
