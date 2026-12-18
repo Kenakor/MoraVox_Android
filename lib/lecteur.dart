@@ -14,6 +14,11 @@ import 'package:just_audio_background/just_audio_background.dart';
 import 'donnees.dart';
 import 'tts_engine.dart';
 
+/// Journal du lecteur (visible seulement en mode test/débogage).
+void _log(String m) {
+  if (kDebugMode) debugPrint('MORAVOX-LECTEUR $m');
+}
+
 class Lecteur extends ChangeNotifier {
   final Donnees donnees;
   Lecteur(this.donnees);
@@ -203,14 +208,18 @@ class Lecteur extends ChangeNotifier {
         try {
           audio = await moteur.synthetiser(c.phrases[i],
               vitesse: donnees.reglages.vitesse, pauseApres: _pause(c, i));
-        } catch (_) {
+        } catch (e) {
+          _log('synthèse impossible phrase $i : $e');
           audio = null; // phrase impossible à dire : on passe
         }
         if (s != _session) {
           if (audio != null) _supprimer(audio.cheminWav);
           return;
         }
-        if (audio == null) continue;
+        if (audio == null) {
+          _log('phrase $i sans audio');
+          continue;
+        }
         final source = AudioSource.file(
           audio.cheminWav,
           tag: MediaItem(
@@ -222,6 +231,7 @@ class Lecteur extends ChangeNotifier {
         );
         _indices.add(i);
         _fichiers.add(audio.cheminWav);
+        _log('ajout phrase $i en position ${_indices.length - 1} (lecteur: ${_player.currentIndex}, ${_player.processingState.name})');
         if (_indices.length == 1) {
           await _player.setAudioSources([source]);
           if (s == _session) _player.play();
@@ -232,6 +242,7 @@ class Lecteur extends ChangeNotifier {
           final reprise = _reprendreA;
           if (reprise != null && reprise < _indices.length && s == _session) {
             _reprendreA = null;
+            _log('reprise à la position $reprise');
             await _player.seek(Duration.zero, index: reprise);
             _player.play();
           }
@@ -250,6 +261,7 @@ class Lecteur extends ChangeNotifier {
   }
 
   void _surChangementElement(int? i) {
+    _log('élément courant $i -> phrase ${i != null && i < _indices.length ? _indices[i] : '-'} (enLecture $enLecture)');
     if (i == null || i >= _indices.length || !enLecture) return;
     index = _indices[i];
     enPreparation = false;
@@ -264,6 +276,7 @@ class Lecteur extends ChangeNotifier {
   }
 
   void _surEtatLecteur(PlayerState etat) {
+    _log('état ${etat.processingState.name} playing=${etat.playing} courant=${_player.currentIndex} file=${_indices.length}');
     // Pause ou lecture demandée depuis l'écran de verrouillage.
     if (etat.processingState == ProcessingState.ready &&
         etat.playing != enLecture &&
