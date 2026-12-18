@@ -283,12 +283,22 @@ class Lecteur extends ChangeNotifier {
       if (contenu != null && _prochaine >= contenu!.phrases.length) {
         _finDuLivre();
       } else {
-        // La phrase suivante est encore en calcul : on la lira dès qu'elle
-        // sera prête.
-        _reprendreA ??= _indices.length;
-        enPreparation = true;
-        notifyListeners();
-        _pomper(_session);
+        // Le lecteur audio s'est arrêté au bout de la file. On repart de
+        // l'élément qui suit celui qu'il vient de finir : soit il a été
+        // ajouté entre-temps (on le lance tout de suite), soit il est encore
+        // en calcul (on le lancera dès qu'il sera prêt). Ne jamais viser
+        // « la fin de la file » : la phrase ajoutée juste avant l'arrêt
+        // serait sautée.
+        final suivant = (_player.currentIndex ?? (_indices.length - 1)) + 1;
+        if (suivant < _indices.length) {
+          _reprendreA = null;
+          _player.seek(Duration.zero, index: suivant).then((_) => _player.play());
+        } else {
+          _reprendreA ??= suivant;
+          enPreparation = true;
+          notifyListeners();
+          _pomper(_session);
+        }
       }
     }
   }
