@@ -1,3 +1,4 @@
+import 'dart:math';
 // Accueil : série d'écoute, livres en cours, raccourcis, chiffres de l'année.
 
 import 'package:material_ui/material_ui.dart';
@@ -305,11 +306,16 @@ class EcranAccueil extends StatelessWidget {
     final finis = donnees.livresTerminesEn(annee);
     final obj = donnees.objectifAnnuel;
     final ratio = obj == 0 ? 0.0 : (finis / obj).clamp(0.0, 1.0);
+    // Le compte part du début du suivi si celui-ci date de cette année.
     final debutAnnee = DateTime(annee);
-    final joursEcoules = DateTime.now().difference(debutAnnee).inDays + 1;
-    final attendu = obj * joursEcoules / 365;
+    final ds = donnees.debutSuivi;
+    final depart = ds.isAfter(debutAnnee) ? DateTime(ds.year, ds.month, ds.day) : debutAnnee;
+    final periode = DateTime(annee + 1).difference(depart).inDays;
+    final joursEcoules = DateTime.now().difference(depart).inDays + 1;
+    final enRodage = joursEcoules < 7;
+    final attendu = obj * joursEcoules / max(periode, 1);
     final ecart = (finis - attendu).round();
-    final rythme = joursEcoules < 7 ? null : (finis * 365 / joursEcoules).round();
+    final rythme = enRodage ? null : (finis * periode / joursEcoules).round();
     final maintenant = DateTime.now();
     final semaine = donnees.secondesDepuis(maintenant.subtract(Duration(days: maintenant.weekday - 1)));
     return Carte(
@@ -339,16 +345,18 @@ class EcranAccueil extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
             decoration: BoxDecoration(
-              color: (ecart >= 0 ? P.vert : orange).withValues(alpha: 0.15),
+              color: (ecart >= 0 || enRodage ? P.vert : orange).withValues(alpha: 0.15),
               borderRadius: BorderRadius.circular(20),
             ),
             child: Text(
-              ecart > 0
+              enRodage && ecart <= 0
+                  ? '✦ Suivi démarré le ${ds.day}/${ds.month}'
+                  : ecart > 0
                   ? '↗ $ecart livre${ecart > 1 ? 's' : ''} d\'avance'
                   : ecart == 0
                       ? '→ Dans les temps'
                       : '↘ ${-ecart} livre${ecart < -1 ? 's' : ''} de retard',
-              style: TextStyle(color: ecart >= 0 ? P.vert : orange, fontWeight: FontWeight.bold),
+              style: TextStyle(color: ecart >= 0 || enRodage ? P.vert : orange, fontWeight: FontWeight.bold),
             ),
           ),
           const Spacer(),

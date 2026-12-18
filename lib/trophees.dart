@@ -69,7 +69,7 @@ final familles = <Famille>[
   Famille('finis', 'Dévoreur de livres', Icons.auto_stories, 'livres',
       [1, 3, 5, 10, 25, 50, 100], _finis, (s) => '${_pl(s, 'livre')} terminé${s > 1 ? 's' : ''}'),
   Famille('biblio', 'Bibliothécaire', Icons.local_library, 'livres',
-      [1, 5, 10, 25, 50, 100], (d) => d.livres.length, (s) => '${_pl(s, 'livre')} dans la bibliothèque'),
+      [1, 5, 10, 25, 50, 100, 200], (d) => d.livres.length, (s) => '${_pl(s, 'livre')} dans la bibliothèque'),
   Famille('citations', 'Collectionneur', Icons.format_quote, 'citations',
       [1, 10, 25, 50, 100, 250], (d) => _notes(d, TypeNote.citation), (s) => _pl(s, 'citation')),
   Famille('mots', 'Chercheur de mots', Icons.spellcheck, 'mots',

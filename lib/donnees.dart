@@ -163,6 +163,8 @@ class Donnees extends ChangeNotifier {
   Set<String> exploits = {};
   /// Trophées déjà annoncés à l'utilisateur.
   Set<String> trophesVus = {};
+  /// Jour où le suivi a commencé (pour ne pas compter de retard avant).
+  DateTime debutSuivi = DateTime.now();
 
   Directory get dossierLivres => Directory(p.join(_dossier.path, 'livres'));
 
@@ -183,6 +185,25 @@ class Donnees extends ChangeNotifier {
       exploits = ((st['exploits'] as List?) ?? []).cast<String>().toSet();
       trophesVus = ((st['trophesVus'] as List?) ?? []).cast<String>().toSet();
     }
+    final debut = st is Map ? DateTime.tryParse('${st['debutSuivi'] ?? ''}') : null;
+    if (debut != null) {
+      debutSuivi = debut;
+    } else {
+      final jours = ecoute.keys.map(DateTime.tryParse).whereType<DateTime>().toList()..sort();
+      final now = DateTime.now();
+      debutSuivi = jours.isNotEmpty ? jours.first : DateTime(now.year, now.month, now.day);
+      if (st is Map) await sauverStats();
+    }
+    // Titres importés avant le nettoyage des noms de fichiers.
+    var titresChanges = false;
+    for (final l in livres) {
+      final propre = nettoyerTitre(l.titre);
+      if (propre != l.titre) {
+        l.titre = propre;
+        titresChanges = true;
+      }
+    }
+    if (titresChanges) await _ecrire('livres.json', livres.map((l) => l.toJson()).toList());
     final r = await _lire('reglages.json');
     if (r is Map<String, dynamic>) reglages = Reglages.fromJson(r);
     notifyListeners();
@@ -233,6 +254,7 @@ class Donnees extends ChangeNotifier {
       'objectifJour': objectifJour,
       'exploits': exploits.toList(),
       'trophesVus': trophesVus.toList(),
+      'debutSuivi': Donnees.jour(debutSuivi),
     });
     notifyListeners();
   }
@@ -366,3 +388,21 @@ class Donnees extends ChangeNotifier {
 
 String nouvelId() =>
     DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+
+/// Retire du titre les restes de nom de fichier (sites de téléchargement,
+/// numéros de copie, tirets bas…).
+String nettoyerTitre(String brut) {
+  var t = brut.replaceAll(RegExp(r'[_]+'), ' ');
+  t = t.replaceAll(
+      RegExp(
+          r"[\(\[]?\b(z-?lib(rary)?(\.?org)?|z-?liborg|1lib|libgen(\.\w+)?|lib\.?rus\.?ec|oceanofpdf(\.com)?|pdfdrive(\.com)?|anna'?s archive|www\.[\w.-]+|ebook-?gratuit\w*)\b[\)\]]?",
+          caseSensitive: false),
+      ' ');
+  t = t.replaceAll(RegExp(r'\s*[\(\[]\s*\d{1,2}\s*[\)\]]\s*$'), ' '); // « (1) »
+  t = t.replaceAll(RegExp(r'\b[0-9a-f]{16,}\b', caseSensitive: false), ' ');
+  t = t.replaceAll(RegExp(r'\s*(--|-|–|—|\.|,)\s*$'), '');
+  t = t.replaceAll(RegExp(r'\s+'), ' ').trim();
+  t = t.replaceAll(RegExp(r'^[\s\-–—.,]+|[\s\-–—.,]+$'), '').trim();
+  if (t.isEmpty) return brut.trim().isEmpty ? 'Sans titre' : brut.trim();
+  return t[0].toUpperCase() + t.substring(1);
+}

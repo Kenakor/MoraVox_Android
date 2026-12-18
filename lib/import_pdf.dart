@@ -18,9 +18,7 @@ class ErreurImport implements Exception {
 }
 
 String titreDepuisFichier(String nom) {
-  var t = p.basenameWithoutExtension(nom).replaceAll(RegExp(r'[_]+'), ' ').trim();
-  if (t.isEmpty) t = 'Sans titre';
-  return t[0].toUpperCase() + t.substring(1);
+  return nettoyerTitre(p.basenameWithoutExtension(nom));
 }
 
 Future<Livre> importerPdf(

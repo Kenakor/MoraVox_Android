@@ -156,6 +156,26 @@ final numeroDePage = RegExp(
     r'^[\s\-–—|•·]*(page|p\.)?\s*[0-9ivxlcIVXLC]{1,6}(\s*(/|sur|of)\s*\d{1,4})?[\s\-–—|•·]*$',
     caseSensitive: false);
 
+/// En-tête « folio + titre courant » : « xiv SOMMAIRE », « 12 LES 48 LOIS »,
+/// « Chapitre 3 · 57 ». Appliqué seulement dans les bandes haute et basse.
+bool estTitreCourant(String t, {bool repete = false}) {
+  final s = t.trim();
+  if (s.length > 70 || RegExp(r'[.!?;,]$').hasMatch(s)) return false;
+  final avant = RegExp(r'^(\d{1,4}|[ivxlc]{1,7})\s+[|·•—–-]?\s*(\D.*)$').firstMatch(s);
+  final apres = RegExp(r'^(.*\D)\s+[|·•—–-]?\s*(\d{1,4}|[ivxlc]{1,7})$').firstMatch(s);
+  for (final (m, iFolio, iTexte) in [(avant, 1, 2), (apres, 2, 1)]) {
+    if (m == null) continue;
+    final folio = m.group(iFolio)!, texte = m.group(iTexte)!;
+    if (!RegExp(r'[A-Za-zÀ-ÿ]').hasMatch(texte)) continue;
+    // Un folio romain doit être suivi d'un titre en capitales (« il », « ci »… sont des mots).
+    // Texte en minuscules : seulement s'il se répète sur plusieurs pages.
+    if (texte != texte.toUpperCase() && (!repete || RegExp(r'^\D').hasMatch(folio))) continue;
+    if (iFolio == 1 && RegExp(r'^\d{1,3}[.)]').hasMatch(s)) continue; // liste numérotée
+    return true;
+  }
+  return false;
+}
+
 final _motTitre = RegExp(
     r'^(chapitre|chap\.|partie|livre|tome|prologue|épilogue|epilogue|introduction|conclusion|préface|preface|avant-propos|postface|annexe|interlude|acte|scène)\b',
     caseSensitive: false);
@@ -195,6 +215,7 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
   bool aRetirer(Ligne l, PageLue p) {
     if (!filtrer || !dansBande(l, p)) return false;
     if (numeroDePage.hasMatch(l.texte)) return true;
+    if (estTitreCourant(l.texte, repete: (candidats[_signature(l.texte)] ?? 0) >= 2)) return true;
     return pages.length >= 3 && (candidats[_signature(l.texte)] ?? 0) >= seuil;
   }
 
