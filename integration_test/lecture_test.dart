@@ -12,6 +12,7 @@ import 'package:moravox/import_pdf.dart';
 import 'package:moravox/lecteur.dart';
 import 'package:moravox/mise_a_jour.dart';
 import 'package:moravox/main.dart';
+import 'package:moravox/signalement.dart';
 import 'package:path/path.dart' as p;
 
 import 'pdf_de_test.dart';
@@ -63,7 +64,7 @@ void main() {
   }
 
   /// Fait défiler jusqu'à voir la phrase [i] puis la touche.
-  Future<void> toucherPhrase(WidgetTester t, ContenuLivre c, int i) async {
+  Future<void> toucherPhrase(WidgetTester t, ContenuLivre c, int i, {bool long = false}) async {
     await fermerDialogues(t);
     final cible = c.phrases[i];
     for (var essai = 0; essai < 40; essai++) {
@@ -77,7 +78,11 @@ void main() {
         final pos = rendu.localToGlobal(boites.first.toRect().center);
         final hauteur = t.view.physicalSize.height / t.view.devicePixelRatio;
         if (pos.dy > 110 && pos.dy < hauteur - 320) {
-          await t.tapAt(pos);
+          if (long) {
+            await t.longPressAt(pos);
+          } else {
+            await t.tapAt(pos);
+          }
           await t.pumpAndSettle();
           return;
         }
@@ -148,7 +153,11 @@ void main() {
       expect(lues[n - 1], phraseDeTest(n));
     }
     expect(c.phrases.where((s) => s == 'Le sage attend son heure sans impatience.').length, nbChapitres);
-    note('Mise en page : ${lues.length} phrases intactes, citations de marge à part');
+    // Notes de bas de page : à part (rôle 5, jamais lues), appels ¹ retirés.
+    final notes = [for (var i = 0; i < c.phrases.length; i++) if (c.roles[i] == 5) c.phrases[i]];
+    expect(notes, [for (var k = 1; k <= nbChapitres; k++) noteDeBasDePage(k)]);
+    note('Mise en page : ${lues.length} phrases intactes, citations de marge à part, '
+        '${notes.length} notes de bas de page à part (non lues), appels de note retirés');
 
     await t.pumpWidget(MoraVoxApp(donnees: donnees, lecteur: lecteur));
     await t.pumpAndSettle();
@@ -314,6 +323,29 @@ void main() {
     note('Ancien format réanalysé tout seul : ${morceaux.length} morceaux → ${c2.phrases.length} phrases, '
         'position et carnet toujours sur « Phrase 30 »');
     await capture(t, '8-apres-mise-a-jour');
+
+    // 8. Signaler un passage mal lu : appui long → « Signaler » → type →
+    //    enregistré avec les lignes brutes de la page (pour le corriger).
+    await lecteur.ouvrirLivre(livre);
+    await t.pumpAndSettle();
+    final i9 = indexDe(c, 9);
+    await toucherPhrase(t, c, i9, long: true);
+    await toucher(t, find.byKey(const Key('signaler')));
+    await t.pumpAndSettle();
+    await toucher(t, find.byKey(const Key('type-prononciation')));
+    await capture(t, '11-signaler-un-passage');
+    await toucher(t, find.byKey(const Key('signaler-ok')));
+    await attendre(t, () => File(p.join(donnees.dossier.path, 'signalements.json')).existsSync(),
+        'enregistrement du signalement', secondes: 30);
+    final sig = await lireSignalements(donnees);
+    expect(sig.length, 1);
+    expect(sig.first['type'], 'prononciation');
+    expect((sig.first['phrase'] as Map)['texte'], phraseDeTest(9));
+    final lignesBrutes = [for (final pg in sig.first['pages'] as List) ...(pg['lignes'] as List)];
+    expect(lignesBrutes.length, greaterThan(10));
+    note('Signalement enregistré : phrase « ${phraseDeTest(9).split(',').first} », type prononciation, '
+        '${(sig.first['pages'] as List).length} pages brutes (${lignesBrutes.length} lignes) jointes');
+    await effacerSignalements(donnees);
 
     rapport['journal'] = journal;
     // Garder les captures déjà rangées dans reportData par takeScreenshot.

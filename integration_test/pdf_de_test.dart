@@ -18,6 +18,9 @@ String phraseDeTest(int n) {
 /// Citation imprimée dans la marge de chaque chapitre (lue à part).
 const citationDeMarge = ['Le sage', 'attend son', 'heure sans', 'impatience.'];
 
+/// Note de bas de page du chapitre [c] (ne doit jamais être lue).
+String noteDeBasDePage(int c) => '$c Note du chapitre $c : remarque en bas de page, à ne pas lire.';
+
 const nbChapitres = 4, parasParChapitre = 3, phrasesParPara = 4;
 
 Uint8List livrePdfDeTest() {
@@ -26,6 +29,9 @@ Uint8List livrePdfDeTest() {
   List<String> nouvellePage() => <String>[];
   void ligne(List<String> page, String texte, double x, double y, double taille) =>
       page.add('BT /F1 $taille Tf $x $y Td (${esc(texte)}) Tj ET');
+  // Ligne terminée par un appel de note en exposant (« maison.¹ »).
+  void ligneAvecAppel(List<String> page, String texte, double x, double y, double taille, String appel) =>
+      page.add('BT /F1 $taille Tf $x $y Td (${esc(texte)}) Tj /F1 7 Tf 4 Ts (${esc(appel)}) Tj 0 Ts ET');
   void numero(List<String> page) => ligne(page, '${pages.length + 1}', 292, 40, 10);
 
   // Page 1 : sommaire.
@@ -50,8 +56,12 @@ Uint8List livrePdfDeTest() {
       // Lignes d'environ 78 caractères, alinéa en début de paragraphe.
       var courant = '';
       var premiere = true;
-      void sortir() {
-        ligne(page, courant, premiere ? 92 : 72, y, 12);
+      void sortir({String? appel}) {
+        if (appel != null) {
+          ligneAvecAppel(page, courant, premiere ? 92 : 72, y, 12, appel);
+        } else {
+          ligne(page, courant, premiere ? 92 : 72, y, 12);
+        }
         y -= 16;
         premiere = false;
         courant = '';
@@ -71,9 +81,12 @@ Uint8List livrePdfDeTest() {
         }
         courant = courant.isEmpty ? m : '$courant $m';
       }
-      sortir();
+      // Le 1er paragraphe de chaque chapitre porte un appel de note.
+      sortir(appel: p == 0 ? '$c' : null);
       y -= 10;
     }
+    // Note de bas de page, en petit, séparée du texte : affichée, pas lue.
+    ligne(page, noteDeBasDePage(c), 72, 80, 9);
     // Citation dans la marge gauche, comme dans certains essais.
     var ym = 700.0;
     for (final l in citationDeMarge) {

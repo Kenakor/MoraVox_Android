@@ -4,6 +4,7 @@ import '../donnees.dart';
 import '../import_pdf.dart' show versionAnalyse;
 import '../lecteur.dart';
 import '../mise_a_jour.dart';
+import '../signalement.dart';
 import '../theme.dart';
 
 class EcranReglages extends StatelessWidget {
@@ -106,6 +107,35 @@ class EcranReglages extends StatelessWidget {
                 onChanged: (v) {
                   r.filtrerEntetes = v;
                   donnees.sauverReglages();
+                },
+              ),
+              const _Titre('Passages signalés'),
+              FutureBuilder<List<Map<String, dynamic>>>(
+                future: lireSignalements(donnees),
+                builder: (context, snap) {
+                  final n = snap.data?.length ?? 0;
+                  return ListTile(
+                    key: const Key('signalements'),
+                    leading: const Icon(Icons.flag_outlined),
+                    title: Text(n == 0 ? 'Aucun passage signalé' : '$n passage(s) signalé(s)'),
+                    subtitle: const Text(
+                        'Appui long sur une phrase mal lue → « Signaler ». Envoie-les pour qu\'ils soient corrigés pour tous les livres.'),
+                    trailing: n == 0
+                        ? null
+                        : Row(mainAxisSize: MainAxisSize.min, children: [
+                            IconButton(
+                                tooltip: 'Envoyer',
+                                icon: const Icon(Icons.send),
+                                onPressed: () => envoyerSignalements(donnees)),
+                            IconButton(
+                                tooltip: 'Effacer',
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: () async {
+                                  await effacerSignalements(donnees);
+                                  donnees.sauverReglages();
+                                }),
+                          ]),
+                  );
                 },
               ),
               const _Titre('À propos'),

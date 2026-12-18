@@ -169,6 +169,7 @@ class Donnees extends ChangeNotifier {
   /// Jour où le suivi a commencé (pour ne pas compter de retard avant).
   DateTime debutSuivi = DateTime.now();
 
+  Directory get dossier => _dossier;
   Directory get dossierLivres => Directory(p.join(_dossier.path, 'livres'));
 
   Future<void> charger() async {

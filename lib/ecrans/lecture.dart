@@ -7,6 +7,7 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import '../donnees.dart';
 import '../lecteur.dart';
 import '../mise_a_jour.dart';
+import '../signalement.dart';
 import '../theme.dart';
 
 class EcranLecture extends StatefulWidget {
@@ -201,6 +202,12 @@ class _EcranLectureState extends State<EcranLecture> {
               leading: const Icon(Icons.copy),
               title: const Text('Copier la phrase'),
               onTap: () => Navigator.pop(ctx, 'copier')),
+          ListTile(
+              key: const Key('signaler'),
+              leading: const Icon(Icons.flag_outlined),
+              title: const Text('Signaler un problème de lecture'),
+              subtitle: const Text('Mal coupé, mal prononcé, lu à tort…'),
+              onTap: () => Navigator.pop(ctx, 'signaler')),
         ]),
       ),
     );
@@ -236,7 +243,59 @@ class _EcranLectureState extends State<EcranLecture> {
       case 'copier':
         await Clipboard.setData(ClipboardData(text: phrase));
         _confirmer('Phrase copiée.');
+      case 'signaler':
+        await _signaler(i);
     }
+  }
+
+  /// Demande ce qui ne va pas, puis enregistre le passage (avec la page
+  /// brute) pour qu'il puisse être corrigé.
+  Future<void> _signaler(int i) async {
+    var type = 'coupe';
+    final commentaire = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Qu\'est-ce qui ne va pas ?'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              for (final e in typesSignalement.entries)
+                ListTile(
+                  key: Key('type-${e.key}'),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(type == e.key ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                      color: type == e.key ? P.cyan : null),
+                  title: Text(e.value),
+                  onTap: () => setD(() => type = e.key),
+                ),
+              TextField(
+                controller: commentaire,
+                decoration: const InputDecoration(
+                    hintText: 'Précision (facultatif) : ex. « devrait dire Louis quatorze »'),
+                maxLines: 2,
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Annuler')),
+            FilledButton(
+                key: const Key('signaler-ok'),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Enregistrer')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final n = await signaler(widget.donnees, lecteur.livre!, lecteur.contenu!, i,
+        type: type, commentaire: commentaire.text.trim());
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Passage signalé ($n en tout). Envoie-les depuis Réglages, ou maintenant.'),
+      action: SnackBarAction(label: 'Envoyer', onPressed: () => envoyerSignalements(widget.donnees)),
+    ));
   }
 
   Future<String?> _choisirMot(String phrase) {
@@ -466,7 +525,7 @@ class _EcranLectureState extends State<EcranLecture> {
                             active: lecteur.index,
                             taille: taille,
                             sommaire: c.roles.length > debut && c.roles[debut] >= 3,
-                            detail: c.roles.length > debut && c.roles[debut] == 4,
+                            detail: c.roles.length > debut && (c.roles[debut] == 4 || c.roles[debut] == 5),
                             selection: _selection,
                             onTap: (i) => _choisir(_cibleDuSommaire(c, i), defiler: c.roles.length > i && c.roles[i] >= 3),
                             onLongPress: _actionsPhrase,

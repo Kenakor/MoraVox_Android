@@ -15,6 +15,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:piper_phonemize/piper_phonemize.dart' as piper;
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
+import 'prononciation.dart';
+
 /// Une voix embarquée dans l'APK.
 class Voix {
   final String nom;
@@ -102,7 +104,7 @@ class TtsEngine {
   /// [pauseApres] : silence ajouté après la phrase, en secondes.
   Future<PhraseAudio?> synthetiser(String phrase,
       {double vitesse = 1.0, double pauseApres = 0}) {
-    final phonemes = piper.PiperPhonemize.phonemize(phrase, voice: voix.langueEspeak)
+    final phonemes = piper.PiperPhonemize.phonemize(pourLaVoix(phrase), voice: voix.langueEspeak)
         .where((s) => s.isNotEmpty)
         .toList();
     if (phonemes.isEmpty) return Future.value(null);

@@ -34,7 +34,11 @@ class Role {
   static const titre = 2;
   static const sommaire = 3; // table des matières : affichée, pas lue
   static const detailSommaire = 4; // résumé d'une entrée du sommaire : affiché, pas lu
+  static const note = 5; // note de bas de page : affichée en petit, pas lue
 }
+
+/// Début d'une note de bas de page : « 5 Voir… », « 5. Voir… », « * Voir… ».
+final _debutNote = RegExp(r'^(\d{1,3}|[*†‡]{1,3}|\(\d{1,3}\)|\[\d{1,3}\])[.)]?\s*[A-Za-zÀ-ÿ«"“(]');
 
 /// Entrée de sommaire « libellé page N » (« LOI 1 page 1 », « PRÉFACE p. xv »).
 final _entreePage = RegExp(r'^(.{1,80}?)\s+(page|p\.)\s*([0-9]{1,4}|[ivxlcIVXLC]{1,6})\s*$', caseSensitive: false);
@@ -72,21 +76,58 @@ class TexteStructure {
 List<Ligne> lignesDepuisCaracteres(String texte, List<List<double>> boites,
     double hauteurPage) {
   final lignes = <Ligne>[];
-  final buf = StringBuffer();
+  // Caractères de la ligne en cours, avec leur boîte (haut, bas, hauteur).
+  final cars = <String>[];
+  final boitesLigne = <List<double>?>[];
   final hauteurs = <double>[];
   double g = double.infinity, d = -double.infinity, h = double.infinity, b = -double.infinity;
   double? ligneBas, dernierG;
 
   void fermer() {
-    final t = buf.toString().replaceAll(RegExp(r'[ \t ]+'), ' ').trim();
+    hauteurs.sort();
+    final taille = hauteurs.isEmpty ? (b - h) : hauteurs[hauteurs.length ~/ 2];
+    // Ligne de base : bas médian des lettres sans jambage.
+    final bases = <double>[
+      for (var k = 0; k < cars.length; k++)
+        if (boitesLigne[k] != null && RegExp(r'[a-eh-oru-zA-Z]').hasMatch(cars[k])) boitesLigne[k]![1]
+    ]..sort();
+    final base = bases.isEmpty ? null : bases[bases.length ~/ 2];
+    // Appels de note en exposant (« pouvoir¹ », « vertu.8 ») : chiffres
+    // petits et surélevés collés à un mot. On les retire du texte.
+    // Hauteur de référence : lettres hautes, ou à défaut les minuscules
+    // courtes (un morceau de ligne peut n'avoir que « montrer⁶ »).
+    final courtes = <double>[
+      for (var k = 0; k < cars.length; k++)
+        if (boitesLigne[k] != null && RegExp(r'[acemnorsuvwxz]').hasMatch(cars[k])) boitesLigne[k]![2]
+    ]..sort();
+    final ref = max(taille, courtes.isEmpty ? 0.0 : courtes[courtes.length ~/ 2] * 1.35);
+    bool exposant(int k) {
+      final bx = boitesLigne[k];
+      return bx != null && base != null && ref > 0 &&
+          RegExp(r'[0-9*†‡]').hasMatch(cars[k]) &&
+          bx[2] < ref * 0.8 &&
+          bx[1] < base - ref * 0.25;
+    }
+    final buf = StringBuffer();
+    for (var k = 0; k < cars.length; k++) {
+      if (exposant(k)) {
+        var j = k;
+        while (j > 0 && exposant(j - 1)) {
+          j--;
+        }
+        // Collé à un mot ou à une ponctuation (pas en début de ligne).
+        if (j > 0 && cars[j - 1].trim().isNotEmpty && !RegExp(r'[0-9]').hasMatch(cars[j - 1])) {
+          continue;
+        }
+      }
+      buf.write(cars[k]);
+    }
+    final t = buf.toString().replaceAll(RegExp(r'[ \t ]+'), ' ').trim();
     if (t.isNotEmpty && g.isFinite) {
-      hauteurs.sort();
-      final taille = hauteurs.isEmpty
-          ? (b - h)
-          : hauteurs[hauteurs.length ~/ 2];
       lignes.add(Ligne(t, g, d, h, b, taille));
     }
-    buf.clear();
+    cars.clear();
+    boitesLigne.clear();
     hauteurs.clear();
     g = double.infinity;
     d = -double.infinity;
@@ -102,6 +143,7 @@ List<Ligne> lignesDepuisCaracteres(String texte, List<List<double>> boites,
       fermer();
       continue;
     }
+    List<double>? boite;
     if (i < boites.length && c.trim().isNotEmpty) {
       final r = boites[i]; // left, top, right, bottom (repère PDF)
       final haut = hauteurPage - r[1], bas = hauteurPage - r[3];
@@ -121,15 +163,17 @@ List<Ligne> lignesDepuisCaracteres(String texte, List<List<double>> boites,
         b = max(b, bas);
         ligneBas = ligneBas == null ? bas : max(ligneBas!, bas);
         dernierG = r[0];
+        boite = [haut, bas, hc];
         // Taille de police estimée sur les lettres hautes sans accent
-        // (capitales, b d f h k l t, chiffres) : hauteur stable.
-        if (RegExp(r'[A-Zbdfhklt0-9]').hasMatch(c)) {
+        // (capitales, b d f h k l, chiffres) : hauteur stable.
+        if (RegExp(r'[A-Zbdfhkl0-9]').hasMatch(c)) {
           hauteurs.add(hc);
           hauteurs.sort();
         }
       }
     }
-    buf.write(c);
+    cars.add(c);
+    boitesLigne.add(boite);
   }
   fermer();
   return _fusionnerMemeLigne(lignes);
@@ -169,6 +213,14 @@ final numeroDePage = RegExp(
 
 /// En-tête « folio + titre courant » : « xiv SOMMAIRE », « 12 LES 48 LOIS »,
 /// « Chapitre 3 · 57 ». Appliqué seulement dans les bandes haute et basse.
+/// Ligne écrite tout en capitales (au moins 6 lettres et 2 mots).
+bool _enCapitales(String t) {
+  final lettres = t.replaceAll(RegExp(r'[^A-Za-zÀ-ÖØ-öø-ÿŒœ]'), '');
+  if (lettres.length < 6) return false;
+  if (RegExp(r'[a-zß-öø-ÿœ]').hasMatch(lettres)) return false;
+  return RegExp(r'[A-ZÀ-Þ]{2,}\S*\s+\S*[A-ZÀ-Þ]').hasMatch(t) || lettres.length >= 8;
+}
+
 bool estTitreCourant(String t, {bool repete = false}) {
   final s = t.trim();
   if (s.length > 70 || RegExp(r'[.!?;,]$').hasMatch(s)) return false;
@@ -203,6 +255,8 @@ class _Bloc {
   final bool titre;
   final bool sommaire;
   bool detail = false; // résumé d'entrée de sommaire
+  bool intertitre = false; // petit intertitre en capitales, sans sous-titre
+  bool note = false; // note de bas de page
   final StringBuffer texte = StringBuffer();
   final int page;
   _Bloc(this.titre, this.page, {this.sommaire = false});
@@ -388,6 +442,29 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
       lignes = lignes.where((l) => !enMarge.contains(l)).toList();
       enMarge.sort((a, b) => a.milieu.compareTo(b.milieu));
     }
+    // Notes de bas de page : les dernières lignes de la page, plus petites
+    // que le texte, séparées de lui par un blanc, la première commençant
+    // par un numéro (« 5 Voir aussi… »). Affichées, pas lues.
+    var notesPage = <Ligne>[];
+    if (lignes.length >= 3) {
+      final tri = [...lignes]..sort((a, b) => a.milieu.compareTo(b.milieu));
+      var k = tri.length;
+      while (k > 0 && tri[k - 1].taille < tailleCorps * 0.9) {
+        k--;
+      }
+      for (var j = k; j < tri.length; j++) {
+        if (!_debutNote.hasMatch(tri[j].texte)) continue;
+        if (j >= 1 &&
+            tri[j].milieu > pg.hauteur * 0.4 &&
+            tri[j].milieu - tri[j - 1].milieu > interligne * 1.15) {
+          notesPage = tri.sublist(j);
+        }
+        break;
+      }
+      if (notesPage.isNotEmpty) {
+        lignes = lignes.where((l) => !notesPage.contains(l)).toList();
+      }
+    }
     for (var i = 0; i < lignes.length; i++) {
       final l = lignes[i];
       final prec = i > 0 ? lignes[i - 1] : null;
@@ -420,6 +497,7 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
       final sousTitre = prec != null &&
           blocs.isNotEmpty &&
           blocs.last.titre &&
+          !blocs.last.intertitre &&
           blocs.last.page == ip + 1 &&
           ecartAvant < interligne * 2.5 &&
           ecartApres > interligne * 1.4 &&
@@ -429,7 +507,18 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
       final aDroite = l.gauche > margeG + tailleCorps * 4 &&
           l.droite > margeD - tailleCorps * 1.2 &&
           ((l.gauche - margeG) - (margeD - l.droite)) > tailleCorps * 3;
-      final estTitre = !suite && !aDroite && (sousTitre || (centree &&
+      // Intertitre en capitales (« RESPECT DE LA LOI », « LES CLEFS DU
+      // POUVOIR ») : court, sans ponctuation finale, suivi d'une ligne qui
+      // commence par une majuscule. Vrai quelle que soit sa taille.
+      final intertitre = court &&
+          !RegExp(r'[.,;:!?…]\s*$').hasMatch(l.texte) &&
+          _enCapitales(l.texte) &&
+          suiv != null &&
+          RegExp(r'^[«"“A-ZÀ-Þ0-9]').hasMatch(suiv.texte) &&
+          (prec == null ||
+              _finDePhrase.hasMatch(prec.texte) ||
+              ecartAvant > interligne * 1.3);
+      final estTitre = !suite && !aDroite && (intertitre || sousTitre || (centree &&
               sansPoint &&
               l.texte.length < 120 &&
               !l.texte.startsWith(RegExp(r'[—–-]'))) ||
@@ -451,10 +540,18 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
             // Titre sur plusieurs lignes (« LOI » / « 1 » / « NE SURPASSEZ… ») :
             // l'écart se compare à la taille des lettres du titre.
             ecartAvant < max(interligne * 1.5, max(l.taille, prec.taille) * 2.8) &&
+            // Grand titre puis petit texte (légende, chapeau) : pas le même titre.
+            (ecartAvant < interligne * 1.5 ||
+                (l.taille > prec.taille * 0.72 &&
+                    // Petite légende puis grand titre : seul un mot court
+                    // (« LOI », « CHAPITRE ») annonce le grand numéro qui suit.
+                    (prec.taille > l.taille * 0.72 || prec.texte.length <= 14))) &&
             !_motTitre.hasMatch(l.texte)) {
           blocs.last.texte.write(' ${l.texte}');
         } else {
           blocs.add(_Bloc(true, ip + 1)..texte.write(l.texte));
+          blocs.last.intertitre = intertitre && !sousTitre && !centree &&
+              l.taille <= tailleCorps * 1.18;
         }
         dernierCorps = blocs.last;
         continue;
@@ -529,6 +626,15 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
       dernierMarge = blocs.last;
       precM = l;
     }
+    for (final l in notesPage) {
+      if (_debutNote.hasMatch(l.texte) || blocs.isEmpty || !blocs.last.note) {
+        blocs.add(_Bloc(false, ip + 1)
+          ..note = true
+          ..texte.write(l.texte));
+      } else {
+        _ajouterLigne(blocs.last.texte, l.texte);
+      }
+    }
   }
 
   // 4. Phrases.
@@ -541,6 +647,12 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
       phrases.add(t);
       numPages.add(b.page);
       roles.add(b.detail ? Role.detailSommaire : Role.sommaire);
+      continue;
+    }
+    if (b.note) {
+      phrases.add(t);
+      numPages.add(b.page);
+      roles.add(Role.note);
       continue;
     }
     if (b.titre) {
