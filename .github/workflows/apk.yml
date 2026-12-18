@@ -30,7 +30,7 @@ jobs:
 
       - name: Télécharger la voix Siwis
         run: |
-          curl -sSL -o siwis.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2
+          curl -sSL --retry 8 --retry-all-errors --retry-delay 15 --connect-timeout 30 -o siwis.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2
           tar xjf siwis.tar.bz2
           cp vits-piper-fr_FR-siwis-medium/fr_FR-siwis-medium.onnx assets/voix/siwis/
           cp vits-piper-fr_FR-siwis-medium/tokens.txt assets/voix/siwis/
@@ -84,7 +84,7 @@ jobs:
 
       - name: Télécharger la voix Siwis
         run: |
-          curl -sSL -o siwis.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2
+          curl -sSL --retry 8 --retry-all-errors --retry-delay 15 --connect-timeout 30 -o siwis.tar.bz2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium.tar.bz2
           tar xjf siwis.tar.bz2
           cp vits-piper-fr_FR-siwis-medium/fr_FR-siwis-medium.onnx assets/voix/siwis/
           cp vits-piper-fr_FR-siwis-medium/tokens.txt assets/voix/siwis/
