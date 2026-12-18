@@ -105,6 +105,10 @@ class _EcranLectureState extends State<EcranLecture> {
 
   /// Toucher une entrée de la table des matières mène au chapitre.
   int _cibleDuSommaire(ContenuLivre c, int i) {
+    // Résumé d'une entrée : on vise l'entrée qui le précède.
+    while (i > 0 && i < c.roles.length && c.roles[i] == 4) {
+      i--;
+    }
     if (i >= c.roles.length || c.roles[i] != 3) return i;
     String norm(String t) => t
         .toLowerCase()
@@ -429,9 +433,10 @@ class _EcranLectureState extends State<EcranLecture> {
                             titre: titre,
                             active: lecteur.index,
                             taille: taille,
-                            sommaire: c.roles.length > debut && c.roles[debut] == 3,
+                            sommaire: c.roles.length > debut && c.roles[debut] >= 3,
+                            detail: c.roles.length > debut && c.roles[debut] == 4,
                             selection: _selection,
-                            onTap: (i) => _choisir(_cibleDuSommaire(c, i), defiler: c.roles.length > i && c.roles[i] == 3),
+                            onTap: (i) => _choisir(_cibleDuSommaire(c, i), defiler: c.roles.length > i && c.roles[i] >= 3),
                             onLongPress: _actionsPhrase,
                           ),
                         ],
@@ -553,6 +558,7 @@ class _BlocTexte extends StatefulWidget {
   final int? selection;
   final bool titre;
   final bool sommaire;
+  final bool detail;
   final double taille;
   final void Function(int) onTap, onLongPress;
   const _BlocTexte({
@@ -561,6 +567,7 @@ class _BlocTexte extends StatefulWidget {
     required this.fin,
     required this.titre,
     this.sommaire = false,
+    this.detail = false,
     required this.active,
     this.selection,
     required this.taille,
@@ -614,8 +621,10 @@ class _BlocTexteState extends State<_BlocTexte> {
         ),
       ));
     }
-    final style = widget.sommaire
-        ? TextStyle(fontSize: widget.taille * 0.85, height: 1.3, color: P.cyan)
+    final style = widget.detail
+        ? TextStyle(fontSize: widget.taille * 0.75, height: 1.3, color: P.t54, fontStyle: FontStyle.italic)
+        : widget.sommaire
+        ? TextStyle(fontSize: widget.taille * 0.85, height: 1.3, color: P.cyan, fontWeight: FontWeight.w600)
         : widget.titre
         ? TextStyle(
             fontSize: widget.taille * 1.3,

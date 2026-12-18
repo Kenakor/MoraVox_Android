@@ -33,7 +33,14 @@ class Role {
   static const finParagraphe = 1;
   static const titre = 2;
   static const sommaire = 3; // table des matières : affichée, pas lue
+  static const detailSommaire = 4; // résumé d'une entrée du sommaire : affiché, pas lu
 }
+
+/// Entrée de sommaire « libellé page N » (« LOI 1 page 1 », « PRÉFACE p. xv »).
+final _entreePage = RegExp(r'^(.{1,80}?)\s+(page|p\.)\s*([0-9]{1,4}|[ivxlcIVXLC]{1,6})\s*$', caseSensitive: false);
+final _titreSommaire = RegExp(r'^(table des matières|table|sommaire|index|contents|table of contents)\s*:?$',
+    caseSensitive: false);
+bool estEntreeSommaire(String t) => estLigneSommaire(t) || _entreePage.hasMatch(t);
 
 /// Ligne de table des matières : points de conduite et/ou numéro de page
 /// en fin de ligne.
@@ -195,6 +202,7 @@ double _mediane(List<double> v) {
 class _Bloc {
   final bool titre;
   final bool sommaire;
+  bool detail = false; // résumé d'entrée de sommaire
   final StringBuffer texte = StringBuffer();
   final int page;
   _Bloc(this.titre, this.page, {this.sommaire = false});
@@ -219,7 +227,7 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
   bool aRetirer(Ligne l, PageLue p) {
     if (!filtrer || !dansBande(l, p)) return false;
     if (numeroDePage.hasMatch(l.texte)) return true;
-    if (estTitreCourant(l.texte, repete: (candidats[_signature(l.texte)] ?? 0) >= 2)) return true;
+    if (!_entreePage.hasMatch(l.texte) && estTitreCourant(l.texte, repete: (candidats[_signature(l.texte)] ?? 0) >= 2)) return true;
     return pages.length >= 3 && (candidats[_signature(l.texte)] ?? 0) >= seuil;
   }
 
@@ -269,36 +277,83 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
   final blocs = <_Bloc>[];
   _Bloc? dernierCorps; // dernier bloc du texte principal (hors marge)
   _Bloc? dernierMarge; // dernier bloc de la colonne de marge
+  var dansSommaire = false;
   for (var ip = 0; ip < corps.length; ip++) {
     var lignes = corps[ip];
     if (lignes.isEmpty) continue;
 
-    // Page de table des matières : une entrée par ligne, sans lecture.
-    final nbSommaire = lignes.where((l) => estLigneSommaire(l.texte)).length;
-    if (nbSommaire >= 3 && nbSommaire >= lignes.length * 0.3) {
+    // Pages de table des matières : affichées, jamais lues. Une page en est
+    // une si elle commence par « Sommaire » / « Table des matières » ou si
+    // ses lignes sont surtout des entrées ; les pages suivantes en sont
+    // tant qu'elles contiennent encore des entrées (« LOI 7 page 56 »).
+    final pg = pages[ip];
+    final nbEntrees = lignes.where((l) => estEntreeSommaire(l.texte)).length;
+    final titreEnHaut = lignes.take(3).any((l) => _titreSommaire.hasMatch(l.texte));
+    final estSommaire = (titreEnHaut && nbEntrees >= 1) ||
+        (nbEntrees >= 3 && nbEntrees >= lignes.length * 0.3) ||
+        (dansSommaire && nbEntrees >= 1);
+    dansSommaire = estSommaire;
+    if (estSommaire) {
       var entree = StringBuffer();
-      final pg = pages[ip];
+      // Un résumé peut continuer depuis la page précédente.
+      _Bloc? detail = blocs.isNotEmpty && blocs.last.detail ? blocs.last : null;
+      var titreEnCours = false; // lignes en capitales qui suivent « … page N »
+      // Résumés seulement dans un sommaire « libellé page N » (style Power) ;
+      // ailleurs, une ligne de texte est le début d'une entrée sur 2 lignes.
+      var avecResumes = blocs.isNotEmpty && blocs.last.detail;
+      void finirEntree() {
+        final t = nettoyerEntreeSommaire(entree.toString());
+        if (t.isNotEmpty) blocs.add(_Bloc(false, ip + 1, sommaire: true)..texte.write(t));
+        entree = StringBuffer();
+        titreEnCours = false;
+      }
+
       for (final l in lignes) {
-        final enTete = RegExp(r'^(table des matières|table|sommaire|index)\s*:?$', caseSensitive: false)
-            .hasMatch(l.texte);
-        if (!enTete && !estLigneSommaire(l.texte) && dansBande(l, pg)) continue;
-        if (RegExp(r'^(table des matières|table|sommaire|index)\s*:?$', caseSensitive: false)
-            .hasMatch(l.texte)) {
-          blocs.add(_Bloc(false, ip + 1, sommaire: true)..texte.write(l.texte));
+        final t = l.texte;
+        if (_titreSommaire.hasMatch(t)) {
+          if (entree.isNotEmpty) finirEntree();
+          blocs.add(_Bloc(false, ip + 1, sommaire: true)..texte.write(t));
+          detail = null;
           continue;
         }
-        if (entree.isNotEmpty) entree.write(' ');
-        entree.write(l.texte);
-        if (estLigneSommaire(l.texte) ||
-            RegExp(r'[a-zà-ÿ)»]\s+[0-9]{1,4}$').hasMatch(l.texte) ||
-            l == lignes.last) {
-          final t = nettoyerEntreeSommaire(entree.toString());
-          if (t.isNotEmpty) {
-            blocs.add(_Bloc(false, ip + 1, sommaire: true)..texte.write(t));
+        final capitales = RegExp(r'[A-ZÀ-Þ]').hasMatch(t) && !RegExp(r'[a-zà-ÿ]').hasMatch(t);
+        // Titre de l'entrée juste au-dessus (même s'il touche le haut de page).
+        if (titreEnCours && capitales && !numeroDePage.hasMatch(t)) {
+          entree.write(' $t');
+          continue;
+        }
+        if (!estEntreeSommaire(t) && dansBande(l, pg)) continue; // en-tête, folio
+        final parPage = _entreePage.firstMatch(t);
+        if (parPage != null) {
+          if (entree.isNotEmpty) finirEntree();
+          entree.write(parPage.group(1));
+          titreEnCours = true;
+          avecResumes = true;
+          detail = null;
+          continue;
+        }
+        if (titreEnCours) finirEntree();
+        // Texte courant entre deux entrées : résumé de l'entrée précédente.
+        final prose = RegExp(r'[a-zà-ÿ]{3,}').hasMatch(t) && !estLigneSommaire(t) &&
+            !RegExp(r'[a-zà-ÿ)»]\s+[0-9]{1,4}$').hasMatch(t);
+        if (prose && avecResumes && entree.isEmpty && blocs.isNotEmpty && blocs.last.sommaire) {
+          if (detail == null) {
+            detail = _Bloc(false, ip + 1, sommaire: true)..detail = true;
+            blocs.add(detail);
+            detail.texte.write(t);
+          } else {
+            _ajouterLigne(detail.texte, t);
           }
-          entree = StringBuffer();
+          continue;
+        }
+        detail = null;
+        if (entree.isNotEmpty) entree.write(' ');
+        entree.write(t);
+        if (estLigneSommaire(t) || RegExp(r'[a-zà-ÿ)»]\s+[0-9]{1,4}$').hasMatch(t) || l == lignes.last) {
+          finirEntree();
         }
       }
+      if (entree.isNotEmpty) finirEntree();
       continue;
     }
     // Marges du texte principal, mesurées sur les lignes longues : une note
@@ -393,7 +448,9 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
             blocs.last.titre &&
             blocs.last.page == ip + 1 &&
             prec != null &&
-            ecartAvant < interligne * 1.5 &&
+            // Titre sur plusieurs lignes (« LOI » / « 1 » / « NE SURPASSEZ… ») :
+            // l'écart se compare à la taille des lettres du titre.
+            ecartAvant < max(interligne * 1.5, max(l.taille, prec.taille) * 2.8) &&
             !_motTitre.hasMatch(l.texte)) {
           blocs.last.texte.write(' ${l.texte}');
         } else {
@@ -483,7 +540,7 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
     if (b.sommaire) {
       phrases.add(t);
       numPages.add(b.page);
-      roles.add(Role.sommaire);
+      roles.add(b.detail ? Role.detailSommaire : Role.sommaire);
       continue;
     }
     if (b.titre) {

@@ -23,6 +23,7 @@ PageLue pageEssai(List<String> corps, {List<String> marge = const [], List<int> 
 }
 
 void main() {
+  testsSommaire();
   const corps = [
     'brutales : cupidité, envie, luxure, jalousie, haine. Le monde d’aujourd’hui',
     'se croit au faîte de la justice et pourtant les mêmes vices immondes sont',
@@ -96,5 +97,54 @@ void main() {
     ]);
     expect(s.roles.contains(Role.titre), isFalse);
     expect(s.phrases[1], endsWith('qui suit, du passé.'));
+  });
+}
+
+/// Sommaire détaillé à la Power : « LOI n page p », titre en capitales,
+/// résumé ; il continue sur la page suivante sans titre « SOMMAIRE ».
+void testsSommaire() {
+  Ligne ligne(String t, double x, double y, {double taille = 7.1}) =>
+      Ligne(t, x, x + t.length * 4.2, y, y + taille, taille);
+  PageLue pageSommaire(List<Ligne> l) => PageLue(450, 666, l);
+
+  test('sommaire détaillé « LOI 1 page 1 » : entrées et résumés jamais lus', () {
+    final p1 = pageSommaire([
+      ligne('SOMMAIRE', 216, 43),
+      ligne('PRÉFACE page xv', 201, 83),
+      ligne('LOI 1 page 1', 216, 112, taille: 5.5),
+      ligne('NE SURPASSEZ JAMAIS LE MAÎTRE', 175, 126, taille: 5.3),
+      ligne('Ceux qui sont au-dessus de vous doivent toujours se sentir largement supérieurs.', 49, 139),
+      ligne('Faites en sorte que vos maîtres apparaissent plus brillants qu’ils ne sont.', 49, 151),
+      ligne('LOI 2 page 8', 216, 202, taille: 5.5),
+      ligne('NE VOUS FIEZ PAS À VOS AMIS, UTILISEZ VOS ENNEMIS', 128, 216, taille: 5.4),
+      ligne('Gardez-vous de vos amis : beaucoup vous trahiront par envie. D’autres se', 49, 229),
+    ]);
+    final p2 = pageSommaire([
+      ligne('LOI 3 page 16', 185, 44, taille: 5.7),
+      ligne('DISSIMULEZ VOS INTENTIONS', 182, 57, taille: 5.4),
+      ligne('Maintenez votre entourage dans l’incertitude et le flou en ne révélant jamais', 21, 70),
+      ligne('le but qui se cache derrière vos actions.', 20, 82),
+    ]);
+    final p3 = pageSommaire([
+      ligne('PRÉFACE', 178, 41),
+      for (var k = 0; k < 8; k++)
+        ligne('Le sentiment de n’avoir aucun pouvoir sur les gens et les événements est très', 48, 178 + k * 12.35),
+    ]);
+    final s = structurer([p1, p2, p3]);
+    final entrees = [for (var i = 0; i < s.phrases.length; i++) if (s.roles[i] == Role.sommaire) s.phrases[i]];
+    expect(entrees, [
+      'SOMMAIRE',
+      'PRÉFACE',
+      'LOI 1 NE SURPASSEZ JAMAIS LE MAÎTRE',
+      'LOI 2 NE VOUS FIEZ PAS À VOS AMIS, UTILISEZ VOS ENNEMIS',
+      'LOI 3 DISSIMULEZ VOS INTENTIONS',
+    ]);
+    final resumes = [for (var i = 0; i < s.phrases.length; i++) if (s.roles[i] == Role.detailSommaire) s.phrases[i]];
+    expect(resumes.length, 3);
+    expect(resumes[2], 'Maintenez votre entourage dans l’incertitude et le flou en ne révélant jamais le but qui se cache derrière vos actions.');
+    // La préface, elle, est lue normalement.
+    final iPreface = s.phrases.lastIndexOf('PRÉFACE');
+    expect(s.roles[iPreface], Role.titre);
+    expect(s.roles.sublist(iPreface + 1).every((r) => r < 3), isTrue);
   });
 }

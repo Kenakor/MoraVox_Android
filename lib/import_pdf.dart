@@ -23,7 +23,7 @@ String titreDepuisFichier(String nom) {
 
 /// Version de l'analyse des pages. L'augmenter fait réanalyser
 /// automatiquement les livres déjà importés au démarrage suivant.
-const versionAnalyse = 3;
+const versionAnalyse = 4;
 
 Future<Livre> importerPdf(
   Donnees donnees,
