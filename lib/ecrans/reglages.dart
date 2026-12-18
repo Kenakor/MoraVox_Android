@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../donnees.dart';
+import '../import_pdf.dart' show versionAnalyse;
 import '../lecteur.dart';
+import '../mise_a_jour.dart';
 import '../theme.dart';
 
 class EcranReglages extends StatelessWidget {
@@ -107,6 +109,43 @@ class EcranReglages extends StatelessWidget {
                 },
               ),
               const _Titre('À propos'),
+              ListTile(
+                key: const Key('version'),
+                title: Text('MoraVox version ${const String.fromEnvironment('VERSION', defaultValue: 'test')}'),
+                subtitle: Text(
+                    'Analyse des pages : version $versionAnalyse. '
+                    'Livres à jour : ${donnees.livres.where((l) => l.formatImport >= versionAnalyse).length}'
+                    ' sur ${donnees.livres.length}.'),
+              ),
+              if (miseAJourLivres != null)
+                ListenableBuilder(
+                  listenable: miseAJourLivres!,
+                  builder: (context, _) {
+                    final m = miseAJourLivres!;
+                    return ListTile(
+                      leading: m.active
+                          ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5))
+                          : const Icon(Icons.auto_fix_high),
+                      title: Text(m.active
+                          ? 'Réanalyse en cours : « ${m.titreEnCours} »'
+                          : 'Réanalyser tous les livres maintenant'),
+                      subtitle: Text(m.active
+                          ? 'Page ${m.page} sur ${m.pages}'
+                          : 'Refait la mise en page de chaque livre. Position et carnet gardés.'),
+                      onTap: m.active
+                          ? null
+                          : () async {
+                              await lecteur.arreter();
+                              for (final l in donnees.livres) {
+                                l.formatImport = 0;
+                              }
+                              await donnees.sauverLivres();
+                              await m.tout();
+                              await lecteur.recharger();
+                            },
+                    );
+                  },
+                ),
               ListTile(
                 title: const Text('MoraVox pour Android'),
                 subtitle: Text(

@@ -235,8 +235,41 @@ void main() {
     note('Sommaire « Chapitre 3 » → lues : ${lues5.map((i) => c.phrases[i].split(',').first).toList()}');
     await capture(t, '6-lecture-chapitre-3');
     await lecteur.arreter();
+    await t.pumpAndSettle();
 
-    // 6. Livre importé avec une ancienne version de l'analyse : l'appli le
+    // 6. Mode « page d'origine » : la vraie page du PDF suit la voix, et
+    //    « Lire cette page » part du haut de la page affichée.
+    await toucher(t, find.byKey(const Key('mode-page')));
+    for (var k = 0; k < 20; k++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.byKey(const Key('pages-pdf')), findsOneWidget);
+    lecteur.lire(indexDe(c, 12)); // dernière phrase de la page 2
+    await attendre(t, () => lecteur.pageCourante == 3 && lecteur.enLecture, 'passage à la page 3', secondes: 60);
+    for (var k = 0; k < 10; k++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.text('Page 3 · lue en ce moment'), findsOneWidget, reason: 'la page suit la voix');
+    await capture(t, '9-page-origine-suit-la-voix');
+    await t.fling(find.byKey(const Key('pages-pdf')), const Offset(-400, 0), 1500);
+    for (var k = 0; k < 10; k++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    final affichee = int.parse(RegExp(r'Page (\d+) sur').firstMatch(
+        (find.textContaining(' sur ').evaluate().first.widget as Text).data!)!.group(1)!);
+    expect(affichee, greaterThan(3));
+    await capture(t, '10-page-origine-feuilletee');
+    await toucher(t, find.byKey(const Key('lire-cette-page')));
+    await attendre(t, () => lecteur.enLecture && !lecteur.enPreparation && lecteur.fileAudio.isNotEmpty,
+        'lecture de la page feuilletée');
+    expect(c.pages[lecteur.fileAudio.first], affichee);
+    note('Mode page d\'origine : la page suit la voix (page 3), « Lire cette page » sur la page $affichee '
+        '→ lit « ${c.phrases[lecteur.fileAudio.first].split(',').first} »');
+    await lecteur.arreter();
+    await toucher(t, find.byKey(const Key('mode-page')));
+    await t.pumpAndSettle();
+
+    // 7. Livre importé avec une ancienne version de l'analyse : l'appli le
     //    réanalyse toute seule à l'ouverture, en gardant la position et le
     //    carnet sur la même phrase.
     final pdf2 = File(p.join(Directory.systemTemp.path, 'Ancien format.pdf'));

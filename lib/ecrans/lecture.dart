@@ -1,5 +1,6 @@
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:pdfrx/pdfrx.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
@@ -375,6 +376,19 @@ class _EcranLectureState extends State<EcranLecture> {
           appBar: AppBar(
             title: Text(l.titre, maxLines: 1, overflow: TextOverflow.ellipsis),
             actions: [
+              IconButton(
+                key: const Key('mode-page'),
+                tooltip: widget.donnees.reglages.modePage ? 'Texte remis en forme' : 'Page d\'origine du PDF',
+                icon: Icon(widget.donnees.reglages.modePage ? Icons.notes : Icons.picture_as_pdf_outlined),
+                onPressed: () {
+                  widget.donnees.reglages.modePage = !widget.donnees.reglages.modePage;
+                  widget.donnees.sauverReglages();
+                  if (!widget.donnees.reglages.modePage) {
+                    _dernierIndexSuivi = -1;
+                    WidgetsBinding.instance.addPostFrameCallback((_) => _centrer(force: true));
+                  }
+                },
+              ),
               TextButton(
                 onPressed: _allerAPage,
                 child: Text('p. ${lecteur.pageCourante}/${l.nbPages}',
@@ -392,6 +406,24 @@ class _EcranLectureState extends State<EcranLecture> {
             ),
           ),
           body: Column(children: [
+            if (widget.donnees.reglages.modePage)
+              Expanded(
+                child: VuePageOrigine(
+                  key: ValueKey('page-${l.id}'),
+                  livre: l,
+                  lecteur: lecteur,
+                  onLirePage: (page) {
+                    var i = c.pages.indexWhere((p) => p >= page);
+                    while (i >= 0 && i < c.roles.length && c.roles[i] >= 3) {
+                      i++;
+                    }
+                    if (i < 0 || i >= c.phrases.length) return;
+                    setState(() => _selection = i);
+                    _lireSelection();
+                  },
+                ),
+              )
+            else
             Expanded(
               child: Stack(children: [
                 NotificationListener<ScrollNotification>(
@@ -654,6 +686,105 @@ class _BlocTexteState extends State<_BlocTexte> {
           ),
         ),
       ),
+    );
+  }
+}
+
+
+/// Mode « page d'origine » : la vraie page du PDF, telle qu'imprimée. Elle
+/// suit la voix ; si on tourne les pages soi-même, « Lire cette page »
+/// fait partir la voix du haut de la page affichée.
+class VuePageOrigine extends StatefulWidget {
+  final Livre livre;
+  final Lecteur lecteur;
+  final void Function(int page) onLirePage;
+  const VuePageOrigine({super.key, required this.livre, required this.lecteur, required this.onLirePage});
+
+  @override
+  State<VuePageOrigine> createState() => _VuePageOrigineState();
+}
+
+class _VuePageOrigineState extends State<VuePageOrigine> {
+  late final PageController _pages =
+      PageController(initialPage: (widget.lecteur.pageCourante - 1).clamp(0, 1 << 20));
+  late int _pageAffichee = widget.lecteur.pageCourante;
+  int _pageLue = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageLue = widget.lecteur.pageCourante;
+    widget.lecteur.addListener(_suivre);
+  }
+
+  @override
+  void dispose() {
+    widget.lecteur.removeListener(_suivre);
+    _pages.dispose();
+    super.dispose();
+  }
+
+  /// Quand la voix passe à la page suivante, on tourne la page.
+  void _suivre() {
+    final p = widget.lecteur.pageCourante;
+    if (p == _pageLue) return;
+    final suivait = _pageAffichee == _pageLue;
+    _pageLue = p;
+    if (suivait && _pages.hasClients) {
+      _pages.animateToPage(p - 1, duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PdfDocumentViewBuilder.file(
+      widget.livre.fichierPdf,
+      builder: (context, doc) {
+        if (doc == null) return const Center(child: CircularProgressIndicator());
+        return Stack(children: [
+          PageView.builder(
+            key: const Key('pages-pdf'),
+            controller: _pages,
+            itemCount: doc.pages.length,
+            onPageChanged: (i) => setState(() => _pageAffichee = i + 1),
+            itemBuilder: (context, i) => InteractiveViewer(
+              maxScale: 4,
+              child: Center(
+                child: Container(
+                  margin: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(boxShadow: [BoxShadow(color: P.ombre, blurRadius: 6)]),
+                  child: PdfPageView(document: doc, pageNumber: i + 1),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: 10,
+            child: Row(children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(color: P.carte, borderRadius: BorderRadius.circular(12)),
+                child: Text(
+                    _pageAffichee == _pageLue
+                        ? 'Page $_pageAffichee · lue en ce moment'
+                        : 'Page $_pageAffichee sur ${doc.pages.length}',
+                    style: TextStyle(color: P.t70, fontSize: 12)),
+              ),
+              const Spacer(),
+              if (_pageAffichee != _pageLue)
+                FilledButton.icon(
+                  key: const Key('lire-cette-page'),
+                  onPressed: () => widget.onLirePage(_pageAffichee),
+                  icon: const Icon(Icons.play_arrow),
+                  label: const Text('Lire cette page'),
+                ),
+            ]),
+          ),
+        ]);
+      },
     );
   }
 }
