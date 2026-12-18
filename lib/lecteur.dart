@@ -43,6 +43,7 @@ class Lecteur extends ChangeNotifier {
   int _prochaine = 0; // prochaine phrase à préparer
   int _nettoyeJusqua = 0;
   int? _reprendreA; // élément où reprendre après une attente de calcul
+  bool _chargement = false;
 
   Timer? _compteur;
 
@@ -233,20 +234,30 @@ class Lecteur extends ChangeNotifier {
         _indices.add(i);
         _fichiers.add(audio.cheminWav);
         _log('ajout phrase $i en position ${_indices.length - 1} (lecteur: ${_player.currentIndex}, ${_player.processingState.name})');
-        if (_indices.length == 1) {
-          await _player.setAudioSources([source]);
-          if (s == _session && enLecture) _player.play();
-        } else {
-          await _player.addAudioSource(source);
-          // La lecture attendait cette phrase : on repart exactement d'elle
-          // (une seule fois, pour ne jamais sauter de phrase).
-          final reprise = _reprendreA;
-          if (reprise != null && reprise < _indices.length && s == _session && enLecture) {
-            _reprendreA = null;
-            _log('reprise à la position $reprise');
-            await _player.seek(Duration.zero, index: reprise);
-            _player.play();
+        try {
+          if (_indices.length == 1) {
+            // Pendant le chargement, le lecteur audio signale « prêt, en
+            // pause » : ce n'est pas une pause demandée par l'utilisateur.
+            _chargement = true;
+            await _player.setAudioSources([source]);
+            if (s == _session && enLecture) _player.play();
+          } else {
+            await _player.addAudioSource(source);
+            // La lecture attendait cette phrase : on repart exactement d'elle
+            // (une seule fois, pour ne jamais sauter de phrase).
+            final reprise = _reprendreA;
+            if (reprise != null && reprise < _indices.length && s == _session && enLecture) {
+              _reprendreA = null;
+              _log('reprise à la position $reprise');
+              _chargement = true;
+              await _player.seek(Duration.zero, index: reprise);
+              if (s == _session && enLecture) _player.play();
+            }
           }
+        } on PlayerInterruptedException {
+          return; // un autre passage a été choisi pendant le chargement
+        } finally {
+          _chargement = false;
         }
       }
     } finally {
@@ -265,7 +276,7 @@ class Lecteur extends ChangeNotifier {
     _log('élément courant $i -> phrase ${i != null && i < _indices.length ? _indices[i] : '-'} (enLecture $enLecture)');
     if (i == null || i >= _indices.length || !enLecture) return;
     index = _indices[i];
-    enPreparation = false;
+    if (_player.playing) enPreparation = false;
     if (livre != null) donnees.memoriserPosition(livre!, index);
     // Effacer les fichiers audio déjà lus.
     if (i - 2 > _nettoyeJusqua) {
@@ -283,7 +294,12 @@ class Lecteur extends ChangeNotifier {
     // un « prêt, pas encore en lecture » qui arrive juste après le
     // chargement d'une phrase n'est pas une pause de l'utilisateur.
     final joue = _player.playing;
+    if (etat.processingState == ProcessingState.ready && joue && enLecture && enPreparation) {
+      enPreparation = false; // la voix joue vraiment
+      notifyListeners();
+    }
     if (etat.processingState == ProcessingState.ready &&
+        !_chargement &&
         etat.playing == joue &&
         joue != enLecture &&
         !enPreparation) {
@@ -311,7 +327,9 @@ class Lecteur extends ChangeNotifier {
         final suivant = (_player.currentIndex ?? (_indices.length - 1)) + 1;
         if (suivant < _indices.length) {
           _reprendreA = null;
-          _player.seek(Duration.zero, index: suivant).then((_) => _player.play());
+          _player.seek(Duration.zero, index: suivant).then((_) {
+            if (enLecture) _player.play();
+          }, onError: (_) {});
         } else {
           _reprendreA ??= suivant;
           enPreparation = true;
