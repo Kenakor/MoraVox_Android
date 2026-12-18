@@ -144,9 +144,10 @@ class Lecteur extends ChangeNotifier {
   List<int> get fileAudio => List.unmodifiable(_indices);
 
   void pause() {
+    // La préparation des phrases suivantes continue (sans jouer) : la
+    // couper au milieu ferait perdre la phrase en cours de calcul.
     enLecture = false;
     enPreparation = false;
-    _session++;
     _player.pause();
     if (livre != null) donnees.memoriserPosition(livre!, index, forcer: true);
     notifyListeners();
@@ -234,13 +235,13 @@ class Lecteur extends ChangeNotifier {
         _log('ajout phrase $i en position ${_indices.length - 1} (lecteur: ${_player.currentIndex}, ${_player.processingState.name})');
         if (_indices.length == 1) {
           await _player.setAudioSources([source]);
-          if (s == _session) _player.play();
+          if (s == _session && enLecture) _player.play();
         } else {
           await _player.addAudioSource(source);
           // La lecture attendait cette phrase : on repart exactement d'elle
           // (une seule fois, pour ne jamais sauter de phrase).
           final reprise = _reprendreA;
-          if (reprise != null && reprise < _indices.length && s == _session) {
+          if (reprise != null && reprise < _indices.length && s == _session && enLecture) {
             _reprendreA = null;
             _log('reprise à la position $reprise');
             await _player.seek(Duration.zero, index: reprise);
@@ -277,14 +278,19 @@ class Lecteur extends ChangeNotifier {
 
   void _surEtatLecteur(PlayerState etat) {
     _log('état ${etat.processingState.name} playing=${etat.playing} courant=${_player.currentIndex} file=${_indices.length}');
-    // Pause ou lecture demandée depuis l'écran de verrouillage.
+    // Pause ou lecture demandée depuis l'écran de verrouillage. On compare
+    // avec l'état RÉEL du lecteur audio, pas avec celui de l'événement :
+    // un « prêt, pas encore en lecture » qui arrive juste après le
+    // chargement d'une phrase n'est pas une pause de l'utilisateur.
+    final joue = _player.playing;
     if (etat.processingState == ProcessingState.ready &&
-        etat.playing != enLecture &&
+        etat.playing == joue &&
+        joue != enLecture &&
         !enPreparation) {
-      if (etat.playing) {
+      if (joue) {
+        // Reprise depuis l'écran de verrouillage : on continue la même file,
+        // sans relancer la préparation (cela ferait perdre une phrase).
         enLecture = true;
-        _session++;
-        _pompeSession = null;
         _pomper(_session);
       } else {
         enLecture = false;
