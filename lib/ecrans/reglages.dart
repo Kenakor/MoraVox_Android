@@ -65,8 +65,8 @@ class EcranReglages extends StatelessWidget {
               SwitchListTile(
                 title: const Text('Retirer en-têtes, pieds de page et numéros'),
                 subtitle: const Text(
-                    "S'applique aux prochains livres importés. Pour un livre déjà importé, "
-                    'supprime-le puis importe-le de nouveau.'),
+                    "S'applique aux prochains imports. Pour un livre déjà importé : "
+                    'Bibliothèque, ⋮ à côté du livre, puis « Réimporter ».'),
                 value: r.filtrerEntetes,
                 onChanged: (v) {
                   r.filtrerEntetes = v;

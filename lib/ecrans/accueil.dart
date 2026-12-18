@@ -182,11 +182,17 @@ class EcranAccueil extends StatelessWidget {
             )
           : SizedBox(
               height: 150,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
+              // Défilement carte par carte : chaque carte s'arrête bien
+              // alignée, la suivante dépasse un peu pour inviter à glisser.
+              child: PageView.builder(
+                controller: PageController(
+                    viewportFraction: enCours.length == 1 ? 1.0 : 0.9),
+                padEnds: false,
                 itemCount: enCours.length.clamp(0, 10),
-                separatorBuilder: (_, _) => const SizedBox(width: 12),
-                itemBuilder: (ctx, i) => _carteLivre(enCours[i]),
+                itemBuilder: (ctx, i) => Padding(
+                  padding: EdgeInsets.only(right: enCours.length == 1 ? 0 : 10),
+                  child: _carteLivre(enCours[i]),
+                ),
               ),
             ),
     );
@@ -196,14 +202,13 @@ class EcranAccueil extends StatelessWidget {
     final pct = (l.progression * 100).round();
     final actif = lecteur.livre?.id == l.id && lecteur.enLecture;
     return Container(
-      width: 230,
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: Colors.white.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(16),
       ),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Couverture(livre: l, largeur: 88),
+        Couverture(livre: l, largeur: 90),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
