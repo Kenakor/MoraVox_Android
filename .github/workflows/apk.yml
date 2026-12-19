@@ -60,7 +60,7 @@ jobs:
           disk-size: 6000M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          script: bash -c 'set -o pipefail; timeout 45m flutter drive --driver=test_driver/integration_test.dart --target=integration_test/lecture_test.dart -d emulator-5554 2>&1 | tee drive.log && bash outils_ci/tester_installation.sh 2>&1 | tee -a drive.log'
+          script: bash -c 'set -o pipefail; timeout 45m flutter drive --driver=test_driver/integration_test.dart --target=integration_test/lecture_test.dart -d emulator-5554 2>&1 | tee drive.log'
 
       - name: Garder les captures et le rapport
         if: always()
@@ -160,30 +160,106 @@ jobs:
           name: test-telephone
           path: test-telephone
 
-      - name: Renommer
+      - name: Préparer les fichiers à publier
         run: |
-          cd build/app/outputs/flutter-apk
-          mv app-arm64-v8a-release.apk MoraVox-${{ github.run_number }}.apk
-          mv app-armeabi-v7a-release.apk MoraVox-${{ github.run_number }}-ancien-telephone.apk
-          ls -la
-          cd "$GITHUB_WORKSPACE"
-          mkdir -p preuves
-          for f in test-telephone/captures/*.png; do [ -f "$f" ] && cp "$f" "preuves/test-$(basename "$f")"; done; true
-          cp test-telephone/build/integration_response_data.json preuves/test-rapport.json || true
-          grep "MORAVOX-TEST" test-telephone/drive.log | sed 's/.*MORAVOX-TEST //' > preuves/test-resultats.txt || true
-          ls preuves
-          ( cd build/app/outputs/flutter-apk && sha256sum MoraVox-*.apk ) > preuves/empreintes-sha256.txt
+          N=${{ github.run_number }}
+          mkdir -p publication
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk publication/MoraVox-$N.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk publication/MoraVox-$N-ancien-telephone.apk
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk publication/verif-x86_64.apk
+          ( cd publication && sha256sum MoraVox-*.apk verif-x86_64.apk > empreintes-sha256.txt && cat empreintes-sha256.txt )
+          for f in test-telephone/captures/*.png; do [ -f "$f" ] && cp "$f" "publication/test-$(basename "$f")"; done; true
+          cp test-telephone/build/integration_response_data.json publication/test-rapport.json || true
+          grep "MORAVOX-TEST" test-telephone/drive.log | sed 's/.*MORAVOX-TEST //' > publication/test-resultats.txt || true
+          ls -la publication
+
+      - name: Garder les fichiers pour le contrôle
+        uses: actions/upload-artifact@v4
+        with:
+          name: publication
+          path: publication/
+          retention-days: 7
+
+  # Contrôle de l'APK EXACT à publier : signature, empreinte, installation,
+  # version, import texte + scanné, lecture, changement de voix.
+  verification:
+    needs: apk
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: publication
+          path: publication
+
+      - name: Activer l'accélération de l'émulateur
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Installer et essayer l'APK publié sur un téléphone émulé
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          ram-size: 4096M
+          disk-size: 6000M
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
+          script: bash -c 'set -o pipefail; bash outils_ci/verifier_publication.sh ${{ github.run_number }} publication 2>&1 | tee verif.log'
+
+      - name: Garder le compte rendu
+        if: always()
+        run: grep -o 'MORAVOX-VERIF.*' verif.log | sed 's/MORAVOX-VERIF //' > publication/controle-apk-publie.txt || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: controle
+          path: publication/controle-apk-publie.txt
+
+  publier:
+    needs: verification
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: publication
+          path: publication
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: controle
+          path: publication
+
+      - name: Notes de version
+        run: |
+          N=${{ github.run_number }}
+          {
+            echo "Télécharge **MoraVox-$N.apk** depuis ton téléphone et installe-le."
+            echo "Après installation, Réglages → À propos doit afficher « MoraVox version $N »."
+            echo
+            echo "Empreinte SHA-256 de MoraVox-$N.apk (si l'installation échoue, le fichier téléchargé est abîmé) :"
+            echo '```'
+            grep " MoraVox-$N.apk" publication/empreintes-sha256.txt | cut -d' ' -f1
+            echo '```'
+            echo "Contrôle de ce fichier exact avant publication :"
+            sed 's/^/- /' publication/controle-apk-publie.txt
+            echo
+            echo "Le fichier « ancien-telephone » sert seulement aux téléphones de plus de 8 ans environ."
+          } > notes.md
+          rm publication/verif-x86_64.apk
+          sed -i '/verif-x86_64/d' publication/empreintes-sha256.txt
+          cat notes.md
 
       - name: Publier la version
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.run_number }}
-          name: MoraVox test ${{ github.run_number }}
-          body: |
-            Télécharge **MoraVox-${{ github.run_number }}.apk** depuis ton téléphone et ouvre-le pour l'installer.
-            Le fichier « ancien-telephone » sert seulement aux téléphones de plus de 8 ans environ.
-            Les fichiers « test-… » sont les preuves du test fait sur un téléphone Android émulé avant publication.
-          files: |
-            build/app/outputs/flutter-apk/MoraVox-${{ github.run_number }}.apk
-            build/app/outputs/flutter-apk/MoraVox-${{ github.run_number }}-ancien-telephone.apk
-            preuves/*
+          name: MoraVox ${{ github.run_number }}
+          body_path: notes.md
+          files: publication/*

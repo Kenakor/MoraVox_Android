@@ -85,6 +85,7 @@ Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
   var avecPositions = true;
   LecteurDeScans? ocr;
   var nbScans = 0;
+  Object? ocrEchoue;
   try {
     for (var i = 0; i < total; i++) {
       final page = doc.pages[i];
@@ -93,8 +94,17 @@ Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
       final rects = texte?.charRects ?? const <PdfRect>[];
       if (plein.trim().isEmpty) {
         // Page sans texte : c'est une image (scan). On la lit par OCR.
-        ocr ??= await LecteurDeScans.ouvrir(cacheOcr);
-        final lignes = await ocr.lignes(page, i + 1);
+        // Une page que l'OCR n'arrive pas à lire est sautée : elle ne doit
+        // jamais empêcher d'importer le reste du livre (ex. une couverture).
+        var lignes = <Ligne>[];
+        try {
+          ocr ??= await LecteurDeScans.ouvrir(cacheOcr);
+          lignes = await ocr.lignes(page, i + 1);
+        } catch (e) {
+          ocrEchoue = e;
+          // ignore: avoid_print
+          print('OCR impossible page ${i + 1} : $e');
+        }
         if (lignes.isNotEmpty) nbScans++;
         scans?.call(nbScans);
         brutes.add(lignes.map((l) => l.texte).join('\n'));
@@ -116,7 +126,13 @@ Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
       if (i % 5 == 0 || i == total - 1) progression(i + 1, total);
     }
   } finally {
-    await ocr?.fermer();
+    try {
+      await ocr?.fermer();
+    } catch (_) {}
+  }
+  if (ocrEchoue != null && brutes.every((b) => b.trim().isEmpty)) {
+    throw ErreurImport('Les pages de ce PDF sont des images et leur lecture '
+        'automatique (OCR) a échoué : $ocrEchoue');
   }
   if (avecPositions) {
     // Analyse hors du fil de l'interface : un gros livre ne la fige pas.

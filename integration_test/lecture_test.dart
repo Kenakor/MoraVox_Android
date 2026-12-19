@@ -15,8 +15,8 @@ import 'package:moravox/main.dart';
 import 'package:moravox/signalement.dart';
 import 'package:path/path.dart' as p;
 
-import 'pdf_de_test.dart';
-import 'pdf_scanne.dart';
+import 'package:moravox/verif/pdf_de_test.dart';
+import 'package:moravox/verif/pdf_scanne.dart';
 
 final rapport = <String, Object>{};
 final journal = <String>[];

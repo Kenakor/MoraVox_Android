@@ -13,11 +13,15 @@ import 'lecteur.dart';
 import 'mise_a_jour.dart';
 import 'theme.dart';
 import 'trophees.dart';
+import 'verif/verif_publication.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final (donnees, lecteur) = await demarrer();
   runApp(MoraVoxApp(donnees: donnees, lecteur: lecteur));
+  // Contrôle avant publication (seulement si l'émulateur le demande).
+  final verif = await verificationDemandee();
+  if (verif != null) verifierPublication(verif, donnees, lecteur);
 }
 
 /// Prépare les données et la voix (utilisé aussi par les tests sur téléphone).
