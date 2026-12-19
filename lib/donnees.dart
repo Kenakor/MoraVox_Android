@@ -226,11 +226,21 @@ class Donnees extends ChangeNotifier {
     }
   }
 
-  Future<void> _ecrire(String nom, Object donnees) async {
-    final f = File(p.join(_dossier.path, nom));
-    final tmp = File('${f.path}.tmp');
-    await tmp.writeAsString(jsonEncode(donnees), flush: true);
-    await tmp.rename(f.path);
+  /// Écritures en cours, par fichier : deux sauvegardes du même fichier
+  /// ne doivent jamais se croiser (la 2e trouvait le .tmp déjà renommé).
+  final Map<String, Future<void>> _ecritures = {};
+
+  Future<void> _ecrire(String nom, Object donnees) {
+    final texte = jsonEncode(donnees); // l'état à l'instant de l'appel
+    final avant = _ecritures[nom] ?? Future<void>.value();
+    final suite = avant.catchError((_) {}).then((_) async {
+      final f = File(p.join(_dossier.path, nom));
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(texte, flush: true);
+      await tmp.rename(f.path);
+    });
+    _ecritures[nom] = suite;
+    return suite;
   }
 
   Future<void> sauverLivres() async {
@@ -354,7 +364,8 @@ class Donnees extends ChangeNotifier {
     livres.removeWhere((l) => l.id == livre.id);
     for (final f in [
       File(p.join(dossierLivres.path, '${livre.id}.json')),
-      File(livre.fichierPdf)
+      File(livre.fichierPdf),
+      File('${p.withoutExtension(livre.fichierPdf)}.ocr.json'), // lecture des scans
     ]) {
       if (await f.exists()) await f.delete();
     }
