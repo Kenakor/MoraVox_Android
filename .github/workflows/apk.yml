@@ -151,7 +151,7 @@ jobs:
         run: |
           AS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
           for f in build/app/outputs/flutter-apk/app-*-release.apk; do
-            "$AS" verify --verbose "$f" | head -4 || { echo "::error::Signature invalide : $f"; exit 1; }
+            "$AS" verify "$f" || { echo "::error::Signature invalide : $f"; exit 1; }
           done
 
       - name: Récupérer les captures du test téléphone
