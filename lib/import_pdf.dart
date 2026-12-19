@@ -9,6 +9,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'donnees.dart';
 import 'mise_en_page.dart';
 import 'nettoyage.dart';
+import 'ocr.dart';
 
 class ErreurImport implements Exception {
   final String message;
@@ -30,6 +31,7 @@ Future<Livre> importerPdf(
   String cheminSource,
   String nomFichier, {
   required void Function(int page, int total) progression,
+  void Function(int pagesScannees)? scans,
 }) async {
   await pdfrxFlutterInitialize();
   final id = nouvelId();
@@ -46,11 +48,11 @@ Future<Livre> importerPdf(
     }
     final total = doc.pages.length;
     final contenu = await _extraire(doc, donnees.reglages.filtrerEntetes,
-        progression);
+        progression, cacheOcr: fichierOcr(copie.path), scans: scans);
     if (contenu.phrases.isEmpty) {
       throw ErreurImport(
-          "Ce PDF ne contient pas de texte lisible : c'est sans doute un scan (des images de pages). "
-          "La lecture des scans (OCR) n'est pas encore disponible.");
+          "Aucun texte n'a pu être lu dans ce PDF, même en lisant les images des pages. "
+          "Le scan est peut-être trop flou, penché ou en écriture manuscrite.");
     }
     final livre = Livre(
       id: id,
@@ -65,6 +67,8 @@ Future<Livre> importerPdf(
     return livre;
   } catch (e) {
     if (await copie.exists()) await copie.delete();
+    final cache = File(fichierOcr(copie.path));
+    if (await cache.exists()) await cache.delete();
     rethrow;
   } finally {
     await doc?.dispose();
@@ -73,28 +77,45 @@ Future<Livre> importerPdf(
 
 /// Extrait le texte structuré (titres, paragraphes) de tout le document.
 Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
-    void Function(int page, int total) progression) async {
+    void Function(int page, int total) progression, {String? cacheOcr, void Function(int pagesScannees)? scans}) async {
   final total = doc.pages.length;
   final pages = <PageLue>[];
   final brutes = <String>[];
   var avecPositions = true;
-  for (var i = 0; i < total; i++) {
-    final page = doc.pages[i];
-    final texte = await page.loadText();
-    final plein = texte?.fullText ?? '';
-    brutes.add(plein);
-    final rects = texte?.charRects ?? const <PdfRect>[];
-    if (plein.trim().isNotEmpty && rects.length < plein.length ~/ 2) {
-      avecPositions = false;
+  LecteurDeScans? ocr;
+  var nbScans = 0;
+  try {
+    for (var i = 0; i < total; i++) {
+      final page = doc.pages[i];
+      final texte = await page.loadText();
+      final plein = texte?.fullText ?? '';
+      final rects = texte?.charRects ?? const <PdfRect>[];
+      if (plein.trim().isEmpty) {
+        // Page sans texte : c'est une image (scan). On la lit par OCR.
+        ocr ??= await LecteurDeScans.ouvrir(cacheOcr);
+        final lignes = await ocr.lignes(page, i + 1);
+        if (lignes.isNotEmpty) nbScans++;
+        scans?.call(nbScans);
+        brutes.add(lignes.map((l) => l.texte).join('\n'));
+        pages.add(PageLue(page.width, page.height, lignes));
+        progression(i + 1, total);
+        continue;
+      }
+      brutes.add(plein);
+      if (plein.trim().isNotEmpty && rects.length < plein.length ~/ 2) {
+        avecPositions = false;
+      }
+      pages.add(PageLue(
+          page.width,
+          page.height,
+          lignesDepuisCaracteres(
+              plein,
+              [for (final r in rects) [r.left, r.top, r.right, r.bottom]],
+              page.height)));
+      if (i % 5 == 0 || i == total - 1) progression(i + 1, total);
     }
-    pages.add(PageLue(
-        page.width,
-        page.height,
-        lignesDepuisCaracteres(
-            plein,
-            [for (final r in rects) [r.left, r.top, r.right, r.bottom]],
-            page.height)));
-    if (i % 5 == 0 || i == total - 1) progression(i + 1, total);
+  } finally {
+    await ocr?.fermer();
   }
   if (avecPositions) {
     final s = structurer(pages, filtrer: filtrer);
@@ -104,6 +125,9 @@ Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
   final n = nettoyerPages(brutes, filtrer: filtrer);
   return ContenuLivre(n.phrases, n.pages, List.filled(n.phrases.length, 0));
 }
+
+/// Fichier où l'OCR d'un livre est gardé (à côté de sa copie du PDF).
+String fichierOcr(String cheminPdf) => '${p.withoutExtension(cheminPdf)}.ocr.json';
 
 /// Refait l'extraction d'un livre déjà importé, en gardant à peu près
 /// l'endroit où on s'était arrêté.
@@ -117,8 +141,8 @@ Future<void> reimporterPdf(Donnees donnees, Livre livre,
   final doc = await PdfDocument.openFile(livre.fichierPdf);
   try {
     final ancienRatio = livre.progression;
-    final contenu =
-        await _extraire(doc, donnees.reglages.filtrerEntetes, progression);
+    final contenu = await _extraire(doc, donnees.reglages.filtrerEntetes, progression,
+        cacheOcr: fichierOcr(livre.fichierPdf));
     if (contenu.phrases.isEmpty) {
       throw ErreurImport("Aucun texte lisible dans ce PDF.");
     }

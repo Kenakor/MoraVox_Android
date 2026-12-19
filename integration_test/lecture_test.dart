@@ -16,6 +16,7 @@ import 'package:moravox/signalement.dart';
 import 'package:path/path.dart' as p;
 
 import 'pdf_de_test.dart';
+import 'pdf_scanne.dart';
 
 final rapport = <String, Object>{};
 final journal = <String>[];
@@ -370,6 +371,34 @@ void main() {
         '${(lecteur.secondesAudio / lecteur.secondesCalcul).toStringAsFixed(1)} fois plus rapide que la lecture');
     await lecteur.arreter();
     await lecteur.changerVoix('siwis');
+
+    // 10. PDF scanné (pages en images, sans texte) : lu par OCR hors ligne.
+    final scan = File(p.join(Directory.systemTemp.path, 'Le voyage scanné.pdf'));
+    await scan.writeAsBytes(await versionScannee(livrePdfDeTest()));
+    final chrono = Stopwatch()..start();
+    final livreScan = await importerPdf(donnees, scan.path, p.basename(scan.path), progression: (_, _) {});
+    chrono.stop();
+    final cs = await donnees.contenu(livreScan);
+    final attendues = [for (var n = 1; n <= nbChapitres * parasParChapitre * phrasesParPara; n++) phraseDeTest(n)];
+    final exactes = attendues.where(cs.phrases.contains).length;
+    final motsAttendus = attendues.join(' ').split(' ');
+    final motsLus = cs.phrases.where((x) => x.startsWith('Phrase')).join(' ').split(' ').toSet();
+    final motsBons = motsAttendus.where(motsLus.contains).length;
+    final titresScan = [for (var i = 0; i < cs.phrases.length; i++) if (cs.roles[i] == 2) cs.phrases[i]];
+    note('PDF scanné lu par OCR en ${(chrono.elapsedMilliseconds / 1000).toStringAsFixed(1)} s '
+        '(${livreScan.nbPages} pages) : $exactes/${attendues.length} phrases exactes, '
+        '${(100 * motsBons / motsAttendus.length).toStringAsFixed(1)} % des mots, ${titresScan.length} titres');
+    expect(motsBons / motsAttendus.length, greaterThan(0.9), reason: 'OCR : phrases lues ${cs.phrases}');
+    for (var k = 1; k <= nbChapitres; k++) {
+      expect(titresScan.any((x) => x.startsWith('Chapitre $k')), isTrue, reason: 'titre du chapitre $k sur le scan');
+    }
+    await lecteur.ouvrirLivre(livreScan);
+    await t.pumpAndSettle();
+    await toucher(t, find.byIcon(Icons.headphones_outlined).first);
+    await t.pumpAndSettle();
+    await capture(t, '13-pdf-scanne-lu');
+    final dejaLu = File(fichierOcr(livreScan.fichierPdf));
+    expect(dejaLu.existsSync(), isTrue, reason: 'OCR gardé pour les réanalyses');
 
     rapport['journal'] = journal;
     // Garder les captures déjà rangées dans reportData par takeScreenshot.

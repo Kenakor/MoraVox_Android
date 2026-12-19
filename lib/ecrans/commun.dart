@@ -112,9 +112,13 @@ Future<void> lancerImport(BuildContext context, Donnees donnees) async {
   String? erreur;
   Livre? livre;
   try {
+    var scannees = 0;
     livre = await importerPdf(donnees, f.path!, f.name,
-        progression: (pg, total) =>
-            avancement.value = 'Lecture du texte : page $pg sur $total');
+        scans: (n) => scannees = n,
+        progression: (pg, total) => avancement.value = scannees == 0
+            ? 'Lecture du texte : page $pg sur $total'
+            : 'Lecture du texte : page $pg sur $total\n'
+                '($scannees pages scannées, lues image par image : environ 1 seconde par page)');
   } catch (e) {
     erreur = e is ErreurImport ? e.message : 'Import impossible : $e';
   }

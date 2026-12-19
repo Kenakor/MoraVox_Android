@@ -38,7 +38,7 @@ class Role {
 }
 
 /// Début d'une note de bas de page : « 5 Voir… », « 5. Voir… », « * Voir… ».
-final _debutNote = RegExp(r'^(\d{1,3}|[*†‡]{1,3}|\(\d{1,3}\)|\[\d{1,3}\])[.)]?\s*[A-Za-zÀ-ÿ«"“(]');
+final _debutNote = RegExp(r'^(\d{1,3}|[*†‡]{1,3}|\(\d{1,3}\)|\[\d{1,3}\])[.)\-–]?\s*[A-Za-zÀ-ÿ«"“(]');
 
 /// Entrée de sommaire « libellé page N » (« LOI 1 page 1 », « PRÉFACE p. xv »).
 final _entreePage = RegExp(r'^(.{1,80}?)\s+(page|p\.)\s*([0-9]{1,4}|[ivxlcIVXLC]{1,6})\s*$', caseSensitive: false);
@@ -524,7 +524,11 @@ TexteStructure structurer(List<PageLue> pages, {bool filtrer = true}) {
               !l.texte.startsWith(RegExp(r'[—–-]'))) ||
           court &&
           !l.texte.startsWith(RegExp(r'[—–-]')) &&
-          (l.taille > tailleCorps * 1.18 ||
+          ((l.taille > tailleCorps * 1.18 &&
+                  // Une ligne de prose (deux phrases, ou qui finit sur une
+                  // virgule) n'est pas un titre, même un peu plus grande.
+                  (_enCapitales(l.texte) || !RegExp(r'[,;]\s*$').hasMatch(l.texte)) &&
+                  !RegExp(r'[a-zà-ÿ]{2}[.!?] +[A-ZÀ-Þ]').hasMatch(l.texte)) ||
               (_motTitre.hasMatch(l.texte) && l.texte.length < 60) ||
               (sansPoint &&
                   ecartAvant > interligne * 1.6 &&

@@ -46,6 +46,7 @@ dependencies:
   just_audio_background: ^0.0.1-beta.17
   audio_session: ^0.2.4
   share_plus: ^13.3.1
+  google_mlkit_text_recognition: ^1.0.3
 
 dev_dependencies:
   flutter_test:
