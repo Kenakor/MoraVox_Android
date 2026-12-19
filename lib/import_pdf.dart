@@ -2,6 +2,7 @@
 // nettoyage et découpage en phrases.
 
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
@@ -118,7 +119,8 @@ Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
     await ocr?.fermer();
   }
   if (avecPositions) {
-    final s = structurer(pages, filtrer: filtrer);
+    // Analyse hors du fil de l'interface : un gros livre ne la fige pas.
+    final s = await Isolate.run(() => structurer(pages, filtrer: filtrer));
     if (s.phrases.isNotEmpty) return ContenuLivre(s.phrases, s.pages, s.roles);
   }
   // Secours : sans positions des lettres, ancien découpage.
@@ -146,9 +148,15 @@ Future<void> reimporterPdf(Donnees donnees, Livre livre,
     if (contenu.phrases.isEmpty) {
       throw ErreurImport("Aucun texte lisible dans ce PDF.");
     }
+    // Livre supprimé pendant la réanalyse : on ne le fait pas revenir.
+    if (donnees.livreParId(livre.id) == null) {
+      for (final f in [File(fichierOcr(livre.fichierPdf))]) {
+        if (await f.exists()) await f.delete();
+      }
+      return;
+    }
     livre.nbPages = doc.pages.length;
     livre.nbPhrases = contenu.phrases.length;
-    livre.formatImport = versionAnalyse;
     livre.position = ancien != null && ancien.phrases.isNotEmpty
         ? correspondance(ancien, livre.position, contenu)
         : (ancienRatio * contenu.phrases.length).floor().clamp(0, contenu.phrases.length - 1);
@@ -161,7 +169,7 @@ Future<void> reimporterPdf(Donnees donnees, Livre livre,
       }
       await donnees.sauverCarnet();
     }
-    await donnees.ajouterLivre(livre, contenu);
+    await donnees.ajouterLivre(livre, contenu, formatImport: versionAnalyse);
   } finally {
     await doc.dispose();
   }

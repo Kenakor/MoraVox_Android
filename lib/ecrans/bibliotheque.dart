@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../donnees.dart';
 import '../import_pdf.dart';
 import '../lecteur.dart';
+import '../mise_a_jour.dart';
 import '../theme.dart';
 import 'commun.dart';
 
@@ -30,7 +31,9 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => PopScope(
+        canPop: false, // le bouton Retour ne doit pas fermer l'attente
+        child: AlertDialog(
         title: const Text('Réimport en cours'),
         content: Row(children: [
           const CircularProgressIndicator(),
@@ -41,17 +44,37 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
           ),
         ]),
       ),
+      ),
     );
     String? erreur;
     final ouvert = widget.lecteur.livre?.id == l.id;
-    if (ouvert) await widget.lecteur.arreter();
+    final maj = miseAJourLivres;
+    void suivre() {
+      if (maj != null && maj.titreEnCours == l.titre) {
+        avancement.value = 'Analyse de la mise en page : page ${maj.page} sur ${maj.pages}';
+      }
+    }
+    maj?.addListener(suivre);
+    Future<void> travail() async {
+      if (maj != null) {
+        // Passe par la file des réanalyses : jamais deux fois le même livre en même temps.
+        await maj.forcer(l);
+        if (l.formatImport < versionAnalyse) throw ErreurImport('le PDF n\'a pas pu être relu');
+      } else {
+        await reimporterPdf(widget.donnees, l,
+            progression: (pg, total) => avancement.value = 'Analyse de la mise en page : page $pg sur $total');
+      }
+    }
     try {
-      await reimporterPdf(widget.donnees, l,
-          progression: (pg, total) =>
-              avancement.value = 'Analyse de la mise en page : page $pg sur $total');
-      if (ouvert) await widget.lecteur.recharger();
+      if (ouvert) {
+        await widget.lecteur.pendantReanalyse(travail);
+      } else {
+        await travail();
+      }
     } catch (e) {
       erreur = '$e';
+    } finally {
+      maj?.removeListener(suivre);
     }
     if (!mounted) return;
     Navigator.of(context).pop();

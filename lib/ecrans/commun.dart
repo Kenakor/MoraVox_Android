@@ -97,7 +97,9 @@ Future<void> lancerImport(BuildContext context, Donnees donnees) async {
   showDialog(
     context: context,
     barrierDismissible: false,
-    builder: (ctx) => AlertDialog(
+    builder: (ctx) => PopScope(
+      canPop: false, // le bouton Retour ne doit pas fermer l'attente
+      child: AlertDialog(
       title: const Text('Import en cours'),
       content: Row(children: [
         const CircularProgressIndicator(),
@@ -107,6 +109,7 @@ Future<void> lancerImport(BuildContext context, Donnees donnees) async {
               valueListenable: avancement, builder: (_, v, _) => Text(v)),
         ),
       ]),
+    ),
     ),
   );
   String? erreur;
@@ -121,6 +124,9 @@ Future<void> lancerImport(BuildContext context, Donnees donnees) async {
                 '($scannees pages scannées, lues image par image : environ 1 seconde par page)');
   } catch (e) {
     erreur = e is ErreurImport ? e.message : 'Import impossible : $e';
+  } finally {
+    // file_picker garde une copie de chaque PDF choisi : on la jette.
+    FilePicker.clearTemporaryFiles().catchError((_) {});
   }
   if (!context.mounted) return;
   Navigator.of(context).pop();

@@ -79,16 +79,28 @@ class Lecteur extends ChangeNotifier {
     await _demarrerMoteur();
   }
 
+  int _generationMoteur = 0;
+
   Future<void> _demarrerMoteur() async {
+    final gen = ++_generationMoteur;
+    final m = moteur;
     try {
-      await moteur.init((e) {
+      await m.init((e) {
+        if (gen != _generationMoteur) return;
         etatMoteur = e;
         notifyListeners();
       });
+      // Une autre voix a été choisie pendant le chargement : celle-ci ne
+      // sert plus, on la libère tout de suite.
+      if (gen != _generationMoteur || !identical(m, moteur)) {
+        m.fermer();
+        return;
+      }
       moteurPret = true;
       erreurMoteur = null;
       etatMoteur = 'Voix prête';
     } catch (e) {
+      if (gen != _generationMoteur) return;
       erreurMoteur = '$e';
       etatMoteur = 'Erreur de la voix : $e';
     }
@@ -123,19 +135,27 @@ class Lecteur extends ChangeNotifier {
   }
 
   /// Change de voix (Siwis, Tom…) ; si on lisait, on reprend à la même phrase.
+  String? _voixVoulue;
+
   Future<void> changerVoix(String id) async {
-    if (id == moteur.voix.id && moteurPret) return;
+    // Comparé à la dernière voix demandée (pas au moteur) : deux touchers
+    // rapides Tom puis Siwis doivent finir sur Siwis.
+    if (id == (_voixVoulue ?? moteur.voix.id)) return;
+    _voixVoulue = id;
     final relancer = enLecture;
     final ici = index;
+    final livreAvant = livre?.id;
     await arreter();
+    if (_voixVoulue != id) return; // un autre choix est arrivé entre-temps
     donnees.reglages.voix = id;
     await donnees.sauverReglages();
+    if (_voixVoulue != id) return;
     moteurPret = false;
     moteur.fermer();
     moteur = TtsEngine(voixParId(id));
     notifyListeners();
     await _demarrerMoteur();
-    if (relancer && moteurPret) lire(ici);
+    if (relancer && moteurPret && livre?.id == livreAvant && identical(moteur.voix, voixParId(id))) lire(ici);
   }
 
   int get nbPhrases => contenu?.phrases.length ?? 0;
@@ -161,16 +181,46 @@ class Lecteur extends ChangeNotifier {
       }
       if (livre?.id != l.id) return; // un autre livre a été choisi entre-temps
     }
-    contenu = await donnees.contenu(l);
+    final lu = await donnees.contenu(l);
+    if (livre?.id != l.id) return; // un autre livre a été ouvert entre-temps
+    contenu = lu;
     index = l.position.clamp(0, contenu!.phrases.length - 1);
     notifyListeners();
+  }
+
+  /// Le livre ouvert est réanalysé : la lecture est bloquée (écran « mise à
+  /// jour ») pendant [travail], puis le nouveau texte est chargé.
+  Future<void> pendantReanalyse(Future<void> Function() travail) async {
+    await arreter();
+    final avant = contenu;
+    if (livre != null) {
+      contenu = null;
+      enMiseAJour = true;
+      notifyListeners();
+    }
+    try {
+      await travail();
+    } finally {
+      enMiseAJour = false;
+      if (livre != null) {
+        try {
+          await recharger();
+        } catch (_) {
+          contenu ??= avant;
+          notifyListeners();
+        }
+      }
+    }
   }
 
   /// Recharge le contenu du livre ouvert (après un réimport).
   Future<void> recharger() async {
     final l = livre;
     if (l == null) return;
-    contenu = await donnees.contenu(l);
+    await arreter(); // l'ancienne file audio suit l'ancienne numérotation
+    final lu = await donnees.contenu(l);
+    if (livre?.id != l.id) return;
+    contenu = lu;
     index = l.position.clamp(0, contenu!.phrases.length - 1);
     notifyListeners();
   }
@@ -351,8 +401,8 @@ class Lecteur extends ChangeNotifier {
     if (s == _session &&
         contenu != null &&
         _prochaine >= contenu!.phrases.length &&
-        _player.processingState == ProcessingState.completed) {
-      _finDuLivre();
+        (_player.processingState == ProcessingState.completed || (_indices.isEmpty && enLecture))) {
+      _finDuLivre(); // dernière phrase finie, ou plus rien à dire (sommaire final…)
     }
   }
 
@@ -406,8 +456,23 @@ class Lecteur extends ChangeNotifier {
       }
       notifyListeners();
     }
+    // Arrêt depuis la notification : la lecture est finie, pas en attente.
+    if (etat.processingState == ProcessingState.idle &&
+        _player.processingState == ProcessingState.idle &&
+        enLecture &&
+        !enPreparation &&
+        !_chargement) {
+      _session++;
+      _reprendreA = null;
+      enLecture = false;
+      if (livre != null) donnees.memoriserPosition(livre!, index, forcer: true);
+      notifyListeners();
+      return;
+    }
     if (etat.processingState == ProcessingState.completed && enLecture) {
-      if (contenu != null && _prochaine >= contenu!.phrases.length) {
+      // Fin du livre seulement si plus rien n'est en calcul : la dernière
+      // phrase (ou son dernier morceau) peut encore être en préparation.
+      if (contenu != null && _prochaine >= contenu!.phrases.length && _pompeSession == null) {
         _finDuLivre();
       } else {
         // Le lecteur audio s'est arrêté au bout de la file. On repart de

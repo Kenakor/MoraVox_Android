@@ -179,15 +179,13 @@ class EcranReglages extends StatelessWidget {
                           : 'Refait la mise en page de chaque livre. Position et carnet gardés.'),
                       onTap: m.active
                           ? null
-                          : () async {
-                              await lecteur.arreter();
-                              for (final l in donnees.livres) {
-                                l.formatImport = 0;
-                              }
-                              await donnees.sauverLivres();
-                              await m.tout();
-                              await lecteur.recharger();
-                            },
+                          : () => lecteur.pendantReanalyse(() async {
+                                for (final l in donnees.livres) {
+                                  l.formatImport = 0;
+                                }
+                                await donnees.sauverLivres();
+                                await m.tout();
+                              }),
                     );
                   },
                 ),

@@ -44,8 +44,18 @@ class MiseAJourLivres extends ChangeNotifier {
       }
       faits++;
       titreEnCours = null;
+      // Oublier la tâche finie : « Réanalyser tous les livres » doit pouvoir
+      // relancer ce livre plus tard dans la même session.
+      _enCours.remove(l.id);
       notifyListeners();
     });
+  }
+
+  /// Réanalyse un livre même à jour (« Réimporter » de la Bibliothèque).
+  Future<void> forcer(Livre l) async {
+    await _enCours[l.id]; // attendre une réanalyse déjà lancée
+    l.formatImport = 0;
+    await livre(l);
   }
 
   /// Tous les livres en retard, l'un après l'autre.

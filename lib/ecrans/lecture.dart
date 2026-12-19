@@ -44,11 +44,12 @@ class _EcranLectureState extends State<EcranLecture> {
     final blocs = <(int, int, bool)>[];
     final blocDe = List<int>.filled(c.phrases.length, 0);
     var debut = 0;
+    final sansRoles = c.roles.every((r) => r == 0);
     for (var i = 0; i < c.phrases.length; i++) {
       final role = i < c.roles.length ? c.roles[i] : 1;
       final suivantTitre = i + 1 < c.roles.length && c.roles[i + 1] == 2;
       // Livres importés avant la v5 (sans rôles) : une phrase par bloc.
-      final fin = role != 0 || suivantTitre || c.roles.every((r) => r == 0);
+      final fin = role != 0 || suivantTitre || sansRoles;
       blocDe[i] = blocs.length;
       if (fin || i == c.phrases.length - 1) {
         blocs.add((debut, i, role == 2));
@@ -78,6 +79,7 @@ class _EcranLectureState extends State<EcranLecture> {
       _livreAffiche = lecteur.livre?.id;
       _dernierIndexSuivi = -1;
       _suivre = true;
+      _selection = null; // une phrase choisie dans un autre livre ne vaut plus
     }
     final c = lecteur.contenu;
     if (c != null) _calculerBlocs(c);

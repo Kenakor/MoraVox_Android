@@ -54,7 +54,9 @@ class TtsEngine {
   int _prochainId = 0;
   final Map<int, Completer<PhraseAudio?>> _enAttente = {};
   late String _dossierTemp;
+  static bool _tempNettoye = false;
   final int _lancement = DateTime.now().millisecondsSinceEpoch;
+  bool _ferme = false;
 
   /// Prépare la voix (copie du modèle au premier lancement) et démarre
   /// l'isolate de calcul. [etape] reçoit des messages d'avancement.
@@ -76,10 +78,30 @@ class TtsEngine {
     final tokens = await _copier('${voix.dossierAsset}/tokens.txt', dossierVoix);
 
     _dossierTemp = (await getTemporaryDirectory()).path;
+    if (!_tempNettoye) {
+      // Une fois par lancement de l'appli : jeter les sons restés d'une
+      // session précédente (appli tuée en pleine lecture).
+      _tempNettoye = true;
+      try {
+        for (final f in Directory(_dossierTemp).listSync()) {
+          final nom = p.basename(f.path);
+          if (f is File && nom.startsWith('phrase_') && nom.endsWith('.wav')) {
+            f.deleteSync();
+          }
+        }
+      } catch (_) {}
+    }
 
     etape('Chargement de la voix ${voix.nom}…');
     final recu = ReceivePort();
     _isolate = await Isolate.spawn(_worker, recu.sendPort);
+    if (_ferme) {
+      // Fermé pendant le chargement (autre voix choisie) : on n'ira pas plus loin.
+      _isolate?.kill(priority: Isolate.immediate);
+      _isolate = null;
+      recu.close();
+      throw StateError('voix abandonnée');
+    }
     final pret = Completer<void>();
     recu.listen((msg) {
       if (msg is SendPort) {
@@ -142,6 +164,7 @@ class TtsEngine {
   }
 
   void fermer() {
+    _ferme = true;
     // Libère d'abord la voix (≈ 100 Mo de mémoire native), puis l'isolate.
     _versWorker?.send({'fermer': true});
     _versWorker = null;

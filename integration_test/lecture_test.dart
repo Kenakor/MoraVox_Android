@@ -400,6 +400,28 @@ void main() {
     final dejaLu = File(fichierOcr(livreScan.fichierPdf));
     expect(dejaLu.existsSync(), isTrue, reason: 'OCR gardé pour les réanalyses');
 
+    // 11. « Réanalyser tous les livres » marche aussi pour un livre déjà
+    //     mis à jour pendant la session (bug trouvé à l'inspection).
+    ancien.formatImport = 0;
+    await donnees.sauverLivres();
+    await miseAJourLivres!.tout();
+    expect(ancien.formatImport, versionAnalyse, reason: 'le livre déjà mis à jour doit être réanalysé à nouveau');
+    note('Réanalyser tous les livres : relance bien un livre déjà mis à jour dans la session');
+
+    // 12. Changements de voix très rapides : la dernière choisie gagne.
+    final r1 = lecteur.changerVoix('tom');
+    final r2 = lecteur.changerVoix('siwis');
+    final r3 = lecteur.changerVoix('tom');
+    await Future.wait([r1, r2, r3]);
+    await attendre(t, () => lecteur.moteurPret, 'voix après changements rapides', secondes: 180);
+    expect(lecteur.moteur.voix.id, 'tom', reason: 'la dernière voix touchée doit gagner');
+    expect(donnees.reglages.voix, 'tom');
+    lecteur.lire(0);
+    await attendre(t, () => lecteur.enLecture && !lecteur.enPreparation, 'lecture après changements rapides', secondes: 60);
+    await lecteur.arreter();
+    await lecteur.changerVoix('siwis');
+    note('Trois changements de voix en rafale : la dernière (Tom) est bien celle qui parle');
+
     rapport['journal'] = journal;
     // Garder les captures déjà rangées dans reportData par takeScreenshot.
     binding.reportData = {...?binding.reportData, ...rapport};

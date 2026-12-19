@@ -339,13 +339,20 @@ class Donnees extends ChangeNotifier {
   }
 
   // ── Livres ──
-  Future<void> ajouterLivre(Livre livre, ContenuLivre contenu) async {
-    await File(p.join(dossierLivres.path, '${livre.id}.json')).writeAsString(
+  Future<void> ajouterLivre(Livre livre, ContenuLivre contenu, {int? formatImport}) async {
+    // Écrit à côté puis renomme : un arrêt brutal ne laisse jamais un
+    // livre à moitié écrit.
+    final f = File(p.join(dossierLivres.path, '${livre.id}.json'));
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(
         jsonEncode({
-      'phrases': contenu.phrases,
-      'pages': contenu.pages,
-      'roles': contenu.roles,
-    }));
+          'phrases': contenu.phrases,
+          'pages': contenu.pages,
+          'roles': contenu.roles,
+        }),
+        flush: true);
+    await tmp.rename(f.path);
+    if (formatImport != null) livre.formatImport = formatImport;
     if (!livres.any((l) => l.id == livre.id)) livres.insert(0, livre);
     await sauverLivres();
   }
