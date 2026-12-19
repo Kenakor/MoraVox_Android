@@ -1,7 +1,11 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../donnees.dart';
 import '../import_pdf.dart' show versionAnalyse;
+import '../journal.dart';
 import '../lecteur.dart';
 import '../mise_a_jour.dart';
 import '../signalement.dart';
@@ -151,6 +155,21 @@ class EcranReglages extends StatelessWidget {
                                 }),
                           ]),
                   );
+                },
+              ),
+              ListTile(
+                key: const Key('journal'),
+                leading: const Icon(Icons.receipt_long_outlined),
+                title: const Text('Envoyer le journal technique'),
+                subtitle: const Text('Si un import bloque ou plante : il dit à quelle étape.'),
+                trailing: const Icon(Icons.send),
+                onTap: () {
+                  final c = cheminJournal;
+                  if (c == null || !File(c).existsSync()) return;
+                  SharePlus.instance.share(ShareParams(
+                    files: [XFile(c, mimeType: 'text/plain')],
+                    subject: 'MoraVox : journal technique',
+                  ));
                 },
               ),
               const _Titre('À propos'),

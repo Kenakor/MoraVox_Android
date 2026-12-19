@@ -118,6 +118,7 @@ Future<void> lancerImport(BuildContext context, Donnees donnees) async {
     var scannees = 0;
     livre = await importerPdf(donnees, f.path!, f.name,
         scans: (n) => scannees = n,
+        etape: (e) => avancement.value = e,
         progression: (pg, total) => avancement.value = scannees == 0
             ? 'Lecture du texte : page $pg sur $total'
             : 'Lecture du texte : page $pg sur $total\n'

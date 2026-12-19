@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'journal.dart';
+
 class Livre {
   final String id;
   String titre;
@@ -177,6 +179,7 @@ class Donnees extends ChangeNotifier {
 
   Future<void> charger() async {
     _dossier = await getApplicationDocumentsDirectory();
+    initJournal(_dossier.path);
     await dossierLivres.create(recursive: true);
     livres = (await _lire('livres.json') as List? ?? [])
         .map((e) => Livre.fromJson(e))

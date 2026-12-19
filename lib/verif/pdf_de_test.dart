@@ -23,7 +23,9 @@ String noteDeBasDePage(int c) => '$c Note du chapitre $c : remarque en bas de pa
 
 const nbChapitres = 4, parasParChapitre = 3, phrasesParPara = 4;
 
-Uint8List livrePdfDeTest() {
+/// [chapitres] : 4 pour le petit livre des tests, plusieurs centaines pour
+/// vérifier un gros livre (comme un vrai essai de 450 pages).
+Uint8List livrePdfDeTest({int chapitres = nbChapitres}) {
   final pages = <List<String>>[]; // flux de contenu par page
   String esc(String t) => t.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
   List<String> nouvellePage() => <String>[];
@@ -37,14 +39,14 @@ Uint8List livrePdfDeTest() {
   // Page 1 : sommaire.
   final som = nouvellePage();
   ligne(som, 'Table des matières', 200, 760, 18);
-  for (var c = 1; c <= nbChapitres; c++) {
+  for (var c = 1; c <= chapitres && c <= 25; c++) {
     ligne(som, 'Chapitre $c - Le voyage numéro $c ${'.' * 40} ${c + 1}', 72, 720 - c * 24.0, 12);
   }
   numero(som);
   pages.add(som);
 
   var n = 1;
-  for (var c = 1; c <= nbChapitres; c++) {
+  for (var c = 1; c <= chapitres; c++) {
     final page = nouvellePage();
     ligne(page, 'Chapitre $c - Le voyage numéro $c', 170, 760, 18);
     var y = 720.0;

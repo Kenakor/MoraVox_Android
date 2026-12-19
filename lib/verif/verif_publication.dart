@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import '../donnees.dart';
 import '../import_pdf.dart';
 import '../lecteur.dart';
+import '../mise_a_jour.dart';
 import 'pdf_de_test.dart';
 import 'pdf_scanne.dart';
 
@@ -71,6 +72,24 @@ Future<void> verifierPublication(String versionAttendue, Donnees donnees, Lecteu
     _dire('Import PDF scanné : ${(reconnus * 100).toStringAsFixed(1)} % des mots, '
         '${DateTime.now().difference(t0).inSeconds} s');
 
+    etape = 'gros livre pendant une réanalyse';
+    // Comme chez Kena : un livre de 460 pages importé pendant qu'un autre
+    // (avec pages-images) est réanalysé en arrière-plan.
+    final reanalyse = miseAJourLivres!.forcer(livreScan);
+    final gros = File(p.join(dossier, 'Verification gros livre.pdf'))
+      ..writeAsBytesSync(livrePdfDeTest(chapitres: 460));
+    final t1 = DateTime.now();
+    final livreGros = await importerPdf(donnees, gros.path, 'Verification gros livre.pdf', progression: (_, _) {})
+        .timeout(const Duration(minutes: 8));
+    await reanalyse.timeout(const Duration(minutes: 3));
+    final cg = await donnees.contenu(livreGros);
+    if (livreGros.nbPages != 461 || cg.phrases.length < 460 * 12) {
+      throw 'gros livre incomplet : ${livreGros.nbPages} pages, ${cg.phrases.length} phrases';
+    }
+    if (livreScan.formatImport != versionAnalyse) throw 'la réanalyse en parallèle n\'a pas abouti';
+    _dire('Gros livre (461 pages) importé en ${DateTime.now().difference(t1).inSeconds} s '
+        'pendant la réanalyse d\'un livre scanné : ${cg.phrases.length} phrases');
+
     Future<void> lireUnPeu(String voix) async {
       await lecteur.ouvrirLivre(livre);
       await _attendre(() => lecteur.contenu != null, 'ouverture du livre');
@@ -95,6 +114,7 @@ Future<void> verifierPublication(String versionAttendue, Donnees donnees, Lecteu
     etape = 'nettoyage';
     await donnees.supprimerLivre(livre);
     await donnees.supprimerLivre(livreScan);
+    await donnees.supprimerLivre(livreGros);
     _dire('OK toutes les étapes');
   } catch (e, pile) {
     _dire('ÉCHEC à l\'étape « $etape » : $e');

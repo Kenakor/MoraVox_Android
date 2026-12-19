@@ -1,13 +1,15 @@
 // Import d'un PDF : copie dans l'appli, extraction du texte page par page,
 // nettoyage et découpage en phrases.
 
+import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
+import 'package:flutter/foundation.dart' show compute;
 
 import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
 
 import 'donnees.dart';
+import 'journal.dart';
 import 'mise_en_page.dart';
 import 'nettoyage.dart';
 import 'ocr.dart';
@@ -27,13 +29,46 @@ String titreDepuisFichier(String nom) {
 /// automatiquement les livres déjà importés au démarrage suivant.
 const versionAnalyse = 5;
 
+/// Un seul travail sur les PDF à la fois (import ou réanalyse) : pdfium et
+/// la reconnaissance de texte ne sont pas faits pour travailler en parallèle.
+Future<void> _travailPdf = Future.value();
+Future<T> _unAlaFois<T>(Future<T> Function() travail, void Function()? enAttente) {
+  final avant = _travailPdf;
+  final fini = Completer<void>();
+  _travailPdf = fini.future;
+  return () async {
+    var attendu = false;
+    await avant.timeout(const Duration(milliseconds: 50), onTimeout: () {
+      attendu = true;
+      enAttente?.call();
+      return avant;
+    }).catchError((_) {});
+    if (attendu) journal('travail PDF : attente terminée');
+    try {
+      return await travail();
+    } finally {
+      fini.complete();
+    }
+  }();
+}
+
 Future<Livre> importerPdf(
   Donnees donnees,
   String cheminSource,
   String nomFichier, {
   required void Function(int page, int total) progression,
   void Function(int pagesScannees)? scans,
-}) async {
+  void Function(String etape)? etape,
+}) =>
+    _unAlaFois(
+        () => _importer(donnees, cheminSource, nomFichier, progression, scans, etape),
+        () => etape?.call('Patiente : un autre livre est en cours de mise à jour…'));
+
+Future<Livre> _importer(Donnees donnees, String cheminSource, String nomFichier,
+    void Function(int page, int total) progression, void Function(int)? scans,
+    void Function(String)? etape) async {
+  final chrono = Stopwatch()..start();
+  journal('import « $nomFichier » : début');
   await pdfrxFlutterInitialize();
   final id = nouvelId();
   final copie = File(p.join(donnees.dossierLivres.path, '$id.pdf'));
@@ -49,7 +84,7 @@ Future<Livre> importerPdf(
     }
     final total = doc.pages.length;
     final contenu = await _extraire(doc, donnees.reglages.filtrerEntetes,
-        progression, cacheOcr: fichierOcr(copie.path), scans: scans);
+        progression, cacheOcr: fichierOcr(copie.path), scans: scans, etape: etape);
     if (contenu.phrases.isEmpty) {
       throw ErreurImport(
           "Aucun texte n'a pu être lu dans ce PDF, même en lisant les images des pages. "
@@ -64,9 +99,13 @@ Future<Livre> importerPdf(
       nbPhrases: contenu.phrases.length,
       formatImport: versionAnalyse,
     );
+    etape?.call('Enregistrement du livre…');
     await donnees.ajouterLivre(livre, contenu);
+    journal('import « $nomFichier » : fini en ${chrono.elapsed.inSeconds} s, '
+        '$total pages, ${contenu.phrases.length} phrases');
     return livre;
   } catch (e) {
+    journal('import « $nomFichier » : ÉCHEC après ${chrono.elapsed.inSeconds} s : $e');
     if (await copie.exists()) await copie.delete();
     final cache = File(fichierOcr(copie.path));
     if (await cache.exists()) await cache.delete();
@@ -78,7 +117,9 @@ Future<Livre> importerPdf(
 
 /// Extrait le texte structuré (titres, paragraphes) de tout le document.
 Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
-    void Function(int page, int total) progression, {String? cacheOcr, void Function(int pagesScannees)? scans}) async {
+    void Function(int page, int total) progression,
+    {String? cacheOcr, void Function(int pagesScannees)? scans, void Function(String)? etape}) async {
+  final chrono = Stopwatch()..start();
   final total = doc.pages.length;
   final pages = <PageLue>[];
   final brutes = <String>[];
@@ -99,8 +140,19 @@ Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
         var lignes = <Ligne>[];
         try {
           ocr ??= await LecteurDeScans.ouvrir(cacheOcr);
-          lignes = await ocr.lignes(page, i + 1);
+          final t0 = chrono.elapsedMilliseconds;
+          // Délai maximal par page : une image que la reconnaissance n'arrive
+          // pas à finir est sautée au lieu de bloquer tout le livre.
+          lignes = await ocr.lignes(page, i + 1).timeout(const Duration(seconds: 45));
+          journal('OCR page ${i + 1} : ${lignes.length} lignes en ${chrono.elapsedMilliseconds - t0} ms');
         } catch (e) {
+          journal('OCR page ${i + 1} sautée : $e');
+          if (e is TimeoutException) {
+            // Le lecteur est peut-être coincé : on en prendra un neuf.
+            final vieux = ocr;
+            ocr = null;
+            vieux?.fermer().timeout(const Duration(seconds: 5)).catchError((_) {});
+          }
           ocrEchoue = e;
           // ignore: avoid_print
           print('OCR impossible page ${i + 1} : $e');
@@ -127,22 +179,37 @@ Future<ContenuLivre> _extraire(PdfDocument doc, bool filtrer,
     }
   } finally {
     try {
-      await ocr?.fermer();
-    } catch (_) {}
+      await ocr?.fermer().timeout(const Duration(seconds: 10));
+    } catch (e) {
+      journal('fermeture OCR : $e');
+    }
   }
+  journal('lecture des ${pages.length} pages : ${chrono.elapsed.inSeconds} s ($nbScans pages-images)');
   if (ocrEchoue != null && brutes.every((b) => b.trim().isEmpty)) {
     throw ErreurImport('Les pages de ce PDF sont des images et leur lecture '
         'automatique (OCR) a échoué : $ocrEchoue');
   }
   if (avecPositions) {
-    // Analyse hors du fil de l'interface : un gros livre ne la fige pas.
-    final s = await Isolate.run(() => structurer(pages, filtrer: filtrer));
-    if (s.phrases.isNotEmpty) return ContenuLivre(s.phrases, s.pages, s.roles);
+    etape?.call('Mise en page du livre (titres, paragraphes)…');
+    final t0 = chrono.elapsedMilliseconds;
+    try {
+      // Analyse hors du fil de l'interface (un gros livre ne la fige pas),
+      // avec un délai maximal : au-delà, découpage simple de secours.
+      final s = await compute(_structurerTache, (pages, filtrer))
+          .timeout(const Duration(seconds: 90));
+      journal('mise en page : ${chrono.elapsedMilliseconds - t0} ms, ${s.phrases.length} phrases');
+      if (s.phrases.isNotEmpty) return ContenuLivre(s.phrases, s.pages, s.roles);
+    } catch (e) {
+      journal('mise en page abandonnée après ${chrono.elapsedMilliseconds - t0} ms : $e');
+    }
   }
   // Secours : sans positions des lettres, ancien découpage.
   final n = nettoyerPages(brutes, filtrer: filtrer);
   return ContenuLivre(n.phrases, n.pages, List.filled(n.phrases.length, 0));
 }
+
+/// Tâche de fond : ne reçoit que les pages (rien d'autre n'est copié).
+TexteStructure _structurerTache((List<PageLue>, bool) m) => structurer(m.$1, filtrer: m.$2);
 
 /// Fichier où l'OCR d'un livre est gardé (à côté de sa copie du PDF).
 String fichierOcr(String cheminPdf) => '${p.withoutExtension(cheminPdf)}.ocr.json';
@@ -150,7 +217,12 @@ String fichierOcr(String cheminPdf) => '${p.withoutExtension(cheminPdf)}.ocr.jso
 /// Refait l'extraction d'un livre déjà importé, en gardant à peu près
 /// l'endroit où on s'était arrêté.
 Future<void> reimporterPdf(Donnees donnees, Livre livre,
-    {required void Function(int page, int total) progression}) async {
+        {required void Function(int page, int total) progression}) =>
+    _unAlaFois(() => _reimporter(donnees, livre, progression), null);
+
+Future<void> _reimporter(Donnees donnees, Livre livre,
+    void Function(int page, int total) progression) async {
+  journal('réanalyse « ${livre.titre} » : début');
   await pdfrxFlutterInitialize();
   ContenuLivre? ancien;
   try {
@@ -186,6 +258,7 @@ Future<void> reimporterPdf(Donnees donnees, Livre livre,
       await donnees.sauverCarnet();
     }
     await donnees.ajouterLivre(livre, contenu, formatImport: versionAnalyse);
+    journal('réanalyse « ${livre.titre} » : finie, ${contenu.phrases.length} phrases');
   } finally {
     await doc.dispose();
   }
