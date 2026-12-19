@@ -13,7 +13,7 @@ jobs:
   # publication : si ce test échoue, aucune version n'est publiée.
   telephone:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
 
@@ -60,7 +60,7 @@ jobs:
           disk-size: 6000M
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none
-          script: flutter drive --driver=test_driver/integration_test.dart --target=integration_test/lecture_test.dart -d emulator-5554 > drive.log 2>&1; r=$?; cat drive.log; exit $r
+          script: bash -c 'set -o pipefail; timeout 45m flutter drive --driver=test_driver/integration_test.dart --target=integration_test/lecture_test.dart -d emulator-5554 2>&1 | tee drive.log'
 
       - name: Garder les captures et le rapport
         if: always()

@@ -142,8 +142,16 @@ class TtsEngine {
   }
 
   void fermer() {
-    _isolate?.kill(priority: Isolate.immediate);
+    // Libère d'abord la voix (≈ 100 Mo de mémoire native), puis l'isolate.
+    _versWorker?.send({'fermer': true});
+    _versWorker = null;
+    final iso = _isolate;
     _isolate = null;
+    Future.delayed(const Duration(seconds: 3), () => iso?.kill(priority: Isolate.immediate));
+    for (final c in _enAttente.values) {
+      if (!c.isCompleted) c.complete(null);
+    }
+    _enAttente.clear();
   }
 
   // ── Isolate de calcul ────────────────────────────────────────────────
@@ -155,6 +163,12 @@ class TtsEngine {
 
     recu.listen((msg) {
       if (msg is! Map) return;
+      if (msg['fermer'] == true) {
+        tts?.free();
+        tts = null;
+        recu.close();
+        return;
+      }
       if (msg['model'] != null) {
         try {
           sherpa.initBindings();
