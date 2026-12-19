@@ -147,6 +147,13 @@ jobs:
           unzip -l build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep -q "fr_FR-siwis-medium.onnx" || { echo "::error::Voix Siwis absente de l'APK"; exit 1; }
           unzip -l build/app/outputs/flutter-apk/app-arm64-v8a-release.apk | grep -q "fr_FR-tom-medium.onnx" || { echo "::error::Voix Tom absente de l'APK"; exit 1; }
 
+      - name: Vérifier la signature des APK
+        run: |
+          AS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          for f in build/app/outputs/flutter-apk/app-*-release.apk; do
+            "$AS" verify --verbose "$f" | head -4 || { echo "::error::Signature invalide : $f"; exit 1; }
+          done
+
       - name: Récupérer les captures du test téléphone
         uses: actions/download-artifact@v4
         with:
@@ -165,6 +172,7 @@ jobs:
           cp test-telephone/build/integration_response_data.json preuves/test-rapport.json || true
           grep "MORAVOX-TEST" test-telephone/drive.log | sed 's/.*MORAVOX-TEST //' > preuves/test-resultats.txt || true
           ls preuves
+          ( cd build/app/outputs/flutter-apk && sha256sum MoraVox-*.apk ) > preuves/empreintes-sha256.txt
 
       - name: Publier la version
         uses: softprops/action-gh-release@v2
