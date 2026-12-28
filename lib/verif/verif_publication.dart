@@ -6,6 +6,7 @@
 // journal Android ; la dernière ligne dit OK ou ÉCHEC.
 // ignore_for_file: avoid_print
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -15,6 +16,7 @@ import '../donnees.dart';
 import '../import_pdf.dart';
 import '../lecteur.dart';
 import '../mise_a_jour.dart';
+import '../sauvegarde.dart';
 import 'pdf_de_test.dart';
 import 'pdf_scanne.dart';
 
@@ -53,11 +55,20 @@ Future<void> verifierPublication(String versionAttendue, Donnees donnees, Lecteu
     final dossier = Directory.systemTemp.path;
     etape = 'import PDF texte';
     final pdf = File(p.join(dossier, 'Verification texte.pdf'))..writeAsBytesSync(livrePdfDeTest());
-    final livre = await importerPdf(donnees, pdf.path, 'Verification texte.pdf', progression: (_, _) {});
+    var livre = await importerPdf(donnees, pdf.path, 'Verification texte.pdf', progression: (_, _) {});
     final c = await donnees.contenu(livre);
     final intactes = List.generate(48, (i) => phraseDeTest(i + 1)).where(c.phrases.contains).length;
     if (intactes < 45) throw 'seulement $intactes phrases sur 48 retrouvées';
     _dire('Import PDF texte : ${c.phrases.length} phrases, $intactes/48 intactes');
+
+    etape = 'refus des doublons';
+    try {
+      await importerPdf(donnees, pdf.path, 'Copie.pdf', refuserDoublon: true, progression: (_, _) {});
+      throw 'le même PDF a été importé deux fois';
+    } on LivreDejaPresent catch (e) {
+      if (e.livre.id != livre.id) throw 'mauvais livre signalé';
+    }
+    _dire('Même PDF importé une 2e fois : refusé');
 
     etape = 'import PDF scanné (OCR)';
     final scan = File(p.join(dossier, 'Verification scan.pdf'))
@@ -103,6 +114,30 @@ Future<void> verifierPublication(String versionAttendue, Donnees donnees, Lecteu
 
     etape = 'lecture Siwis';
     await lireUnPeu('Siwis');
+    etape = 'minuterie de sommeil';
+    lecteur.lire(c.phrases.indexWhere((s) => s.startsWith('Phrase 10,')));
+    await _attendre(() => lecteur.enLecture && !lecteur.enPreparation, 'voix avant minuterie', secondes: 60);
+    lecteur.programmerArret(const Duration(seconds: 3));
+    await _attendre(() => !lecteur.enLecture && !lecteur.minuterieActive, 'arrêt par la minuterie', secondes: 20);
+    _dire('Minuterie : la lecture s\'arrête toute seule');
+    final finChapitre = List.generate(c.phrases.length, (i) => i)
+        .firstWhere((i) => i > 2 && c.roles[i] == 2 && c.roles[i - 1] < 2);
+    lecteur.lire(finChapitre - 1);
+    lecteur.programmerFinChapitre();
+    await _attendre(() => !lecteur.enLecture && lecteur.index == finChapitre, 'arrêt au titre suivant', secondes: 60);
+    _dire('Minuterie : arrêt au titre suivant');
+
+    etape = 'sauvegarde et restauration';
+    final placeAvant = lecteur.index;
+    final copie = jsonEncode(await creerSauvegarde(donnees));
+    await lecteur.arreter();
+    await donnees.supprimerLivre(livre);
+    lecteur.fermerLivreSiSupprime();
+    await restaurer(donnees, copie);
+    livre = await importerPdf(donnees, pdf.path, 'Verification texte.pdf', progression: (_, _) {});
+    if (livre.position != placeAvant) throw 'position ${livre.position} au lieu de $placeAvant';
+    _dire('Livre supprimé, sauvegarde restaurée, PDF réimporté : position retrouvée');
+
     etape = 'changement de voix';
     await lecteur.changerVoix('tom');
     await _attendre(() => lecteur.moteurPret && lecteur.moteur.voix.id == 'tom', 'chargement de Tom', secondes: 240);

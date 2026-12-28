@@ -120,13 +120,27 @@ class TtsEngine {
 
   Future<String> _copier(String asset, String dossier) async {
     final cible = File(p.join(dossier, p.basename(asset)));
+    // Déjà copié par cette version de l'appli : inutile de recharger le
+    // modèle (≈ 60 Mo) en mémoire à chaque démarrage pour le comparer.
+    final marque = File('${cible.path}.ok');
+    const version = String.fromEnvironment('VERSION', defaultValue: 'test');
+    try {
+      if (await cible.exists() &&
+          await marque.exists() &&
+          await marque.readAsString() == '$version ${await cible.length()}') {
+        return cible.path;
+      }
+    } catch (_) {}
     final data = await rootBundle.load(asset);
     if (!await cible.exists() || await cible.length() != data.lengthInBytes) {
-      await cible.create(recursive: true);
-      await cible.writeAsBytes(
+      final tmp = File('${cible.path}.tmp');
+      await tmp.create(recursive: true);
+      await tmp.writeAsBytes(
           data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
           flush: true);
+      await tmp.rename(cible.path);
     }
+    await marque.writeAsString('$version ${data.lengthInBytes}', flush: true);
     return cible.path;
   }
 

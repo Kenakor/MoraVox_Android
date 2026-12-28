@@ -21,6 +21,7 @@ class Livre {
   int position; // index de la phrase où reprendre
   DateTime? derniereLecture;
   DateTime? termineLe;
+  bool titreChoisi; // renommé à la main : ne plus jamais « nettoyer » ce titre
 
   Livre({
     required this.id,
@@ -33,7 +34,11 @@ class Livre {
     this.derniereLecture,
     this.formatImport = 2,
     this.termineLe,
+    this.titreChoisi = false,
   });
+
+  /// À montrer dans « En cours » : pas fini, ou fini puis recommencé.
+  bool get enCours => termineLe == null || (position < nbPhrases - 1 && progression < 0.98);
 
   double get progression => nbPhrases == 0 ? 0 : position / nbPhrases;
 
@@ -47,6 +52,7 @@ class Livre {
         'position': position,
         'formatImport': formatImport,
         'termineLe': termineLe?.toIso8601String(),
+        'titreChoisi': titreChoisi,
         'derniereLecture': derniereLecture?.toIso8601String(),
       };
 
@@ -60,6 +66,7 @@ class Livre {
         position: j['position'] ?? 0,
         formatImport: j['formatImport'] ?? 1,
         termineLe: j['termineLe'] == null ? null : DateTime.parse(j['termineLe']),
+        titreChoisi: j['titreChoisi'] ?? false,
         derniereLecture: j['derniereLecture'] == null
             ? null
             : DateTime.parse(j['derniereLecture']),
@@ -87,7 +94,7 @@ class Note {
   final TypeNote type;
   String texte;
   final String? contexte; // phrase d'origine (pour un mot)
-  final String? livreId;
+  String? livreId; // rattaché au nouveau livre après une restauration
   final String? titreLivre;
   int? phrase; // recalculé quand le livre est réanalysé
   final int? page;
@@ -137,7 +144,8 @@ class Reglages {
   String theme; // 'auto', 'clair' ou 'sombre'
   bool modePage; // lecture : vraie page du PDF au lieu du texte remis en forme
   String voix; // 'siwis' ou 'tom'
-  Reglages({this.vitesse = 1.0, this.taillePolice = 18, this.filtrerEntetes = true, this.theme = 'auto', this.modePage = false, this.voix = 'siwis'});
+  String tri; // bibliothèque : 'lecture', 'ajout', 'titre' ou 'progression'
+  Reglages({this.vitesse = 1.0, this.taillePolice = 18, this.filtrerEntetes = true, this.theme = 'auto', this.modePage = false, this.voix = 'siwis', this.tri = 'lecture'});
 
   Map<String, dynamic> toJson() => {
         'vitesse': vitesse,
@@ -146,6 +154,7 @@ class Reglages {
         'theme': theme,
         'modePage': modePage,
         'voix': voix,
+        'tri': tri,
       };
   factory Reglages.fromJson(Map<String, dynamic> j) => Reglages(
         vitesse: (j['vitesse'] as num?)?.toDouble() ?? 1.0,
@@ -154,6 +163,7 @@ class Reglages {
         theme: j['theme'] ?? 'auto',
         modePage: j['modePage'] ?? false,
         voix: j['voix'] ?? 'siwis',
+        tri: j['tri'] ?? 'lecture',
       );
 }
 
@@ -178,15 +188,17 @@ class Donnees extends ChangeNotifier {
   Directory get dossierLivres => Directory(p.join(_dossier.path, 'livres'));
 
   Future<void> charger() async {
-    _dossier = await getApplicationDocumentsDirectory();
+    await chargerDepuis(await getApplicationDocumentsDirectory());
+  }
+
+  @visibleForTesting
+  Future<void> chargerDepuis(Directory dossierAppli) async {
+    _dossier = dossierAppli;
     initJournal(_dossier.path);
     await dossierLivres.create(recursive: true);
-    livres = (await _lire('livres.json') as List? ?? [])
-        .map((e) => Livre.fromJson(e))
-        .toList();
-    carnet = (await _lire('carnet.json') as List? ?? [])
-        .map((e) => Note.fromJson(e))
-        .toList();
+    livres = await _lireListe('livres.json', Livre.fromJson);
+    if (_illisibles.contains('livres.json')) await _retrouverLivres();
+    carnet = await _lireListe('carnet.json', Note.fromJson);
     final st = await _lire('stats.json');
     if (st is Map) {
       ecoute = (st['ecoute'] as Map? ?? {}).map((k, v) => MapEntry('$k', (v as num).toInt()));
@@ -207,6 +219,7 @@ class Donnees extends ChangeNotifier {
     // Titres importés avant le nettoyage des noms de fichiers.
     var titresChanges = false;
     for (final l in livres) {
+      if (l.titreChoisi) continue;
       final propre = nettoyerTitre(l.titre);
       if (propre != l.titre) {
         l.titre = propre;
@@ -221,12 +234,75 @@ class Donnees extends ChangeNotifier {
 
   Future<dynamic> _lire(String nom) async {
     final f = File(p.join(_dossier.path, nom));
-    if (!await f.exists()) return null;
+    final secours = File('${f.path}.bak');
+    if (await f.exists()) {
+      try {
+        return jsonDecode(await f.readAsString());
+      } catch (e) {
+        // Mis de côté, jamais écrasé : il reste peut-être récupérable.
+        journal('$nom illisible ($e) : copie de secours utilisée');
+        _illisibles.add(nom);
+        await f.rename('${f.path}.abime');
+      }
+    }
+    if (!await secours.exists()) return null;
     try {
-      return jsonDecode(await f.readAsString());
-    } catch (_) {
+      final d = jsonDecode(await secours.readAsString());
+      _illisibles.remove(nom); // la copie de secours suffit
+      return d;
+    } catch (e) {
+      journal('copie de secours de $nom illisible : $e');
+      _illisibles.add(nom);
       return null;
     }
+  }
+
+  /// Fichiers dont ni l'original ni la copie de secours n'ont pu être lus.
+  final Set<String> _illisibles = {};
+
+  /// Lit une liste ; une entrée abîmée est sautée au lieu d'empêcher
+  /// l'appli de démarrer.
+  Future<List<T>> _lireListe<T>(String nom, T Function(Map<String, dynamic>) lire) async {
+    final brut = await _lire(nom);
+    if (brut is! List) return [];
+    final bons = <T>[];
+    var sautees = 0;
+    for (final e in brut) {
+      try {
+        bons.add(lire(e as Map<String, dynamic>));
+      } catch (_) {
+        sautees++;
+      }
+    }
+    if (sautees > 0) {
+      journal('$nom : $sautees entrée(s) abîmée(s) sautée(s)');
+      await File(p.join(_dossier.path, '$nom.abime')).writeAsString(jsonEncode(brut), flush: true);
+    }
+    return bons;
+  }
+
+  /// La liste des livres est perdue, mais les livres sont encore là : on la
+  /// refait depuis leurs fichiers (seuls titre et position sont perdus).
+  Future<void> _retrouverLivres() async {
+    for (final f in dossierLivres.listSync().whereType<File>()) {
+      if (p.extension(f.path) != '.pdf') continue;
+      final id = p.basenameWithoutExtension(f.path);
+      try {
+        final j = jsonDecode(await File(p.join(dossierLivres.path, '$id.json')).readAsString());
+        final pages = (j['pages'] as List).cast<int>();
+        if (pages.isEmpty) continue;
+        livres.add(Livre(
+          id: id,
+          titre: 'Livre retrouvé ${livres.length + 1}',
+          fichierPdf: f.path,
+          ajoute: await f.lastModified(),
+          nbPages: pages.reduce((a, b) => a > b ? a : b),
+          nbPhrases: pages.length,
+        ));
+      } catch (_) {}
+    }
+    journal('liste des livres refaite : ${livres.length} livre(s)');
+    if (livres.isNotEmpty) await _ecrire('livres.json', livres.map((l) => l.toJson()).toList());
   }
 
   /// Écritures en cours, par fichier : deux sauvegardes du même fichier
@@ -240,6 +316,8 @@ class Donnees extends ChangeNotifier {
       final f = File(p.join(_dossier.path, nom));
       final tmp = File('${f.path}.tmp');
       await tmp.writeAsString(texte, flush: true);
+      // La version précédente devient la copie de secours.
+      if (await f.exists()) await f.rename('${f.path}.bak');
       await tmp.rename(f.path);
     });
     _ecritures[nom] = suite;
@@ -287,7 +365,7 @@ class Donnees extends ChangeNotifier {
     if (reglages.vitesse >= 1.5) exploits.add('vitesse');
     if (reglages.vitesse <= 0.8) exploits.add('lent');
     if (maintenant.weekday == DateTime.sunday &&
-        jourActif(maintenant.subtract(const Duration(days: 1)))) {
+        jourActif(_veille(maintenant))) {
       exploits.add('weekend');
     }
     final j = jour(DateTime.now());
@@ -303,13 +381,17 @@ class Donnees extends ChangeNotifier {
   /// Un jour compte dans la série à partir d'une minute d'écoute.
   bool jourActif(DateTime d) => (ecoute[jour(d)] ?? 0) >= 60;
 
+  /// Le jour d'avant au calendrier (un jour de changement d'heure ne dure
+  /// pas 24 h : retirer 24 h casserait la série).
+  static DateTime _veille(DateTime d) => DateTime(d.year, d.month, d.day - 1);
+
   int get serie {
     var d = DateTime.now();
-    if (!jourActif(d)) d = d.subtract(const Duration(days: 1));
+    if (!jourActif(d)) d = _veille(d);
     var n = 0;
     while (jourActif(d)) {
       n++;
-      d = d.subtract(const Duration(days: 1));
+      d = _veille(d);
     }
     return n;
   }
@@ -319,7 +401,7 @@ class Donnees extends ChangeNotifier {
     var best = 0, cur = 0;
     DateTime? prec;
     for (final d in jours) {
-      cur = (prec != null && d.difference(prec).inHours.round() == 24) ? cur + 1 : 1;
+      cur = (prec != null && _veille(d) == prec) ? cur + 1 : 1;
       if (cur > best) best = cur;
       prec = d;
     }
@@ -402,9 +484,14 @@ class Donnees extends ChangeNotifier {
     }
   }
 
+  // ── Positions restaurées, en attente du PDF correspondant ──
+  Future<List<Map<String, dynamic>>> lireAttente() =>
+      _lireListe('attente.json', (m) => m);
+  Future<void> ecrireAttente(List<Map<String, dynamic>> l) => _ecrire('attente.json', l);
+
   // ── Carnet ──
-  Future<void> ajouterNote(Note n) async {
-    carnet.insert(0, n);
+  Future<void> ajouterNote(Note n, {int place = 0}) async {
+    carnet.insert(place.clamp(0, carnet.length), n);
     await sauverCarnet();
   }
 

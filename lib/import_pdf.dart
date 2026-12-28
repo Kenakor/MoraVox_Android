@@ -3,7 +3,7 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, listEquals;
 
 import 'package:path/path.dart' as p;
 import 'package:pdfrx/pdfrx.dart';
@@ -13,12 +13,43 @@ import 'journal.dart';
 import 'mise_en_page.dart';
 import 'nettoyage.dart';
 import 'ocr.dart';
+import 'sauvegarde.dart' show appliquerAttente;
 
 class ErreurImport implements Exception {
   final String message;
   ErreurImport(this.message);
   @override
   String toString() => message;
+}
+
+/// Le même PDF est déjà dans la bibliothèque.
+class LivreDejaPresent extends ErreurImport {
+  final Livre livre;
+  LivreDejaPresent(this.livre) : super('« ${livre.titre} » est déjà dans ta bibliothèque.');
+}
+
+/// Livre dont le PDF est identique, octet pour octet, à [chemin].
+Future<Livre?> chercherDoublon(Donnees donnees, String chemin) async {
+  final source = File(chemin);
+  final taille = await source.length();
+  for (final l in [...donnees.livres]) {
+    final f = File(l.fichierPdf);
+    if (!await f.exists() || await f.length() != taille) continue;
+    final a = await source.open(), b = await f.open();
+    try {
+      var pareil = true;
+      while (pareil) {
+        final x = await a.read(1 << 18), y = await b.read(1 << 18);
+        if (x.isEmpty && y.isEmpty) break;
+        pareil = listEquals(x, y);
+      }
+      if (pareil) return l;
+    } finally {
+      await a.close();
+      await b.close();
+    }
+  }
+  return null;
 }
 
 String titreDepuisFichier(String nom) {
@@ -59,15 +90,20 @@ Future<Livre> importerPdf(
   required void Function(int page, int total) progression,
   void Function(int pagesScannees)? scans,
   void Function(String etape)? etape,
+  bool refuserDoublon = false,
 }) =>
     _unAlaFois(
-        () => _importer(donnees, cheminSource, nomFichier, progression, scans, etape),
+        () => _importer(donnees, cheminSource, nomFichier, progression, scans, etape, refuserDoublon),
         () => etape?.call('Patiente : un autre livre est en cours de mise à jour…'));
 
 Future<Livre> _importer(Donnees donnees, String cheminSource, String nomFichier,
     void Function(int page, int total) progression, void Function(int)? scans,
-    void Function(String)? etape) async {
+    void Function(String)? etape, bool refuserDoublon) async {
   final chrono = Stopwatch()..start();
+  if (refuserDoublon) {
+    final deja = await chercherDoublon(donnees, cheminSource);
+    if (deja != null) throw LivreDejaPresent(deja);
+  }
   journal('import « $nomFichier » : début');
   await pdfrxFlutterInitialize();
   final id = nouvelId();
@@ -101,6 +137,11 @@ Future<Livre> _importer(Donnees donnees, String cheminSource, String nomFichier,
     );
     etape?.call('Enregistrement du livre…');
     await donnees.ajouterLivre(livre, contenu);
+    try {
+      await appliquerAttente(donnees, livre); // position d'une sauvegarde restaurée
+    } catch (e) {
+      journal('position restaurée ignorée : $e');
+    }
     journal('import « $nomFichier » : fini en ${chrono.elapsed.inSeconds} s, '
         '$total pages, ${contenu.phrases.length} phrases');
     return livre;

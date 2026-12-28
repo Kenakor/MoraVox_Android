@@ -85,7 +85,7 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
   }
 
   Future<void> _ouvrir(Livre l) async {
-    await widget.lecteur.ouvrirLivre(l);
+    if (!await ouvrirOuExpliquer(context, widget.lecteur, l)) return;
     widget.allerALecture();
   }
 
@@ -156,6 +156,7 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
         );
         if (titre != null && titre.isNotEmpty) {
           l.titre = titre;
+          l.titreChoisi = true;
           await widget.donnees.sauverLivres();
         }
       case 'supprimer':
@@ -187,15 +188,30 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
     return ListenableBuilder(
       listenable: widget.donnees,
       builder: (context, _) {
-        final livres = widget.donnees.livres
-            .where((l) =>
-                _recherche.isEmpty ||
-                l.titre.toLowerCase().contains(_recherche.toLowerCase()))
-            .toList();
+        final livres = trierLivres(
+            widget.donnees.livres
+                .where((l) => sansAccents(l.titre).contains(sansAccents(_recherche.trim()))),
+            widget.donnees.reglages.tri);
         return Scaffold(
           appBar: AppBar(
             title: const Text('Bibliothèque'),
-            bottom: widget.donnees.livres.length < 4
+            actions: [
+              if (widget.donnees.livres.length > 1)
+                PopupMenuButton<String>(
+                  key: const Key('tri'),
+                  tooltip: 'Trier les livres',
+                  icon: const Icon(Icons.sort),
+                  initialValue: widget.donnees.reglages.tri,
+                  onSelected: (v) {
+                    widget.donnees.reglages.tri = v;
+                    widget.donnees.sauverReglages();
+                  },
+                  itemBuilder: (_) => [
+                    for (final e in nomsTris.entries) PopupMenuItem(value: e.key, child: Text(e.value)),
+                  ],
+                ),
+            ],
+            bottom: widget.donnees.livres.length < 4 && _recherche.isEmpty
                 ? null
                 : PreferredSize(
                     preferredSize: const Size.fromHeight(56),
@@ -229,6 +245,8 @@ class _EcranBibliothequeState extends State<EcranBibliotheque> {
                     ),
                   ),
                 )
+              : livres.isEmpty
+              ? Center(child: Text('Aucun livre ne correspond à « ${_recherche.trim()} ».', style: TextStyle(color: P.t70)))
               : ListView.builder(
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 96),
                   itemCount: livres.length,

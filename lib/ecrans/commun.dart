@@ -4,6 +4,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../donnees.dart';
 import '../import_pdf.dart';
+import '../lecteur.dart';
 import '../theme.dart';
 
 const orange = Color(0xFFFF8A3D);
@@ -85,13 +86,53 @@ class Carte extends StatelessWidget {
   }
 }
 
+/// Ouvre un livre ; s'il est illisible, dit quoi faire au lieu de rester muet.
+Future<bool> ouvrirOuExpliquer(BuildContext context, Lecteur lecteur, Livre l) async {
+  try {
+    await lecteur.ouvrirLivre(l);
+    return true;
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('« ${l.titre} » ne s\'ouvre pas : son fichier est abîmé. '
+              'Supprime-le de la bibliothèque puis importe à nouveau le PDF.')));
+    }
+    return false;
+  }
+}
+
+const nomsTris = {
+  'lecture': 'Derniers lus',
+  'ajout': 'Derniers ajoutés',
+  'titre': 'Titre (A à Z)',
+  'progression': 'Les plus avancés',
+};
+
+String sansAccents(String t) {
+  const avec = 'àâäáãçéèêëíìîïñóòôöõúùûüÿ', sans = 'aaaaaceeeeiiiinooooouuuuy';
+  final b = StringBuffer();
+  for (final c in t.toLowerCase().replaceAll('œ', 'oe').replaceAll('æ', 'ae').split('')) {
+    final i = avec.indexOf(c);
+    b.write(i < 0 ? c : sans[i]);
+  }
+  return b.toString();
+}
+
+List<Livre> trierLivres(Iterable<Livre> livres, String tri) => livres.toList()
+  ..sort((a, b) => switch (tri) {
+        'ajout' => b.ajoute.compareTo(a.ajoute),
+        'titre' => sansAccents(a.titre).compareTo(sansAccents(b.titre)),
+        'progression' => b.progression.compareTo(a.progression),
+        _ => (b.derniereLecture ?? b.ajoute).compareTo(a.derniereLecture ?? a.ajoute),
+      });
+
 Future<void> lancerImport(BuildContext context, Donnees donnees) async {
   final fichiers = await FilePicker.pickFiles(
     type: FileType.custom,
     allowedExtensions: ['pdf'],
   );
-  if (fichiers.isEmpty || fichiers.first.path == null || !context.mounted) return;
-  final f = fichiers.first;
+  final choisis = [for (final f in fichiers) if (f.path != null) f];
+  if (choisis.isEmpty || !context.mounted) return;
 
   final avancement = ValueNotifier<String>('Ouverture du PDF…');
   showDialog(
@@ -112,41 +153,48 @@ Future<void> lancerImport(BuildContext context, Donnees donnees) async {
     ),
     ),
   );
-  String? erreur;
-  Livre? livre;
+  // Tous les PDF choisis sont importés, l'un après l'autre.
+  final ajoutes = <Livre>[];
+  final erreurs = <String>[];
+  for (final (k, f) in choisis.indexed) {
+  final rang = choisis.length == 1 ? '' : 'Livre ${k + 1} sur ${choisis.length} : ${f.name}\n';
   try {
     var scannees = 0;
-    livre = await importerPdf(donnees, f.path!, f.name,
+    ajoutes.add(await importerPdf(donnees, f.path!, f.name,
         scans: (n) => scannees = n,
-        etape: (e) => avancement.value = e,
+        refuserDoublon: true,
+        etape: (e) => avancement.value = '$rang$e',
         progression: (pg, total) => avancement.value = scannees == 0
-            ? 'Lecture du texte : page $pg sur $total'
-            : 'Lecture du texte : page $pg sur $total\n'
-                '($scannees pages scannées, lues image par image : environ 1 seconde par page)');
+            ? '${rang}Lecture du texte : page $pg sur $total'
+            : '${rang}Lecture du texte : page $pg sur $total\n'
+                '($scannees pages scannées, lues image par image : environ 1 seconde par page)'));
   } catch (e) {
-    erreur = e is ErreurImport ? e.message : 'Import impossible : $e';
-  } finally {
-    // file_picker garde une copie de chaque PDF choisi : on la jette.
-    FilePicker.clearTemporaryFiles().catchError((_) {});
+    final m = e is ErreurImport ? e.message : 'Import impossible : $e';
+    erreurs.add(choisis.length == 1 ? m : '${f.name} : $m');
   }
+  }
+  // file_picker garde une copie de chaque PDF choisi : on la jette.
+  FilePicker.clearTemporaryFiles().catchError((_) {});
   if (!context.mounted) return;
   Navigator.of(context).pop();
-  if (erreur != null) {
+  if (erreurs.isNotEmpty) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Ce livre ne peut pas être lu'),
-        content: Text(erreur!),
+        title: Text(ajoutes.isEmpty ? 'Rien n\'a été ajouté' : '${ajoutes.length} livre(s) ajouté(s)'),
+        content: SingleChildScrollView(child: Text(erreurs.join('\n\n'))),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx), child: const Text('OK'))
         ],
       ),
     );
-  } else if (livre != null) {
+  } else {
+    final livre = ajoutes.first;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(
-            '« ${livre.titre} » ajouté : ${livre.nbPages} pages, ${livre.nbPhrases} phrases.')));
+        content: Text(ajoutes.length > 1
+            ? '${ajoutes.length} livres ajoutés.'
+            : '« ${livre.titre} » ajouté : ${livre.nbPages} pages, ${livre.nbPhrases} phrases.')));
   }
 }
 

@@ -8,6 +8,7 @@ import '../import_pdf.dart' show versionAnalyse;
 import '../journal.dart';
 import '../lecteur.dart';
 import '../mise_a_jour.dart';
+import '../sauvegarde.dart';
 import '../signalement.dart';
 import '../theme.dart';
 import '../tts_engine.dart' show toutesLesVoix;
@@ -127,6 +128,22 @@ class EcranReglages extends StatelessWidget {
                   r.filtrerEntetes = v;
                   donnees.sauverReglages();
                 },
+              ),
+              const _Titre('Sauvegarde'),
+              ListTile(
+                key: const Key('sauvegarder'),
+                leading: const Icon(Icons.save_alt),
+                title: const Text('Sauvegarder mes données'),
+                subtitle: const Text('Carnet, statistiques et position dans chaque livre, dans un fichier à garder '
+                    'hors de l\'appli. Les PDF ne sont pas inclus.'),
+                onTap: () => partagerSauvegarde(donnees),
+              ),
+              ListTile(
+                key: const Key('restaurer'),
+                leading: const Icon(Icons.settings_backup_restore),
+                title: const Text('Restaurer une sauvegarde'),
+                subtitle: const Text('S\'ajoute à tes données actuelles, sans rien effacer.'),
+                onTap: () => choisirEtRestaurer(context, donnees),
               ),
               const _Titre('Passages signalés'),
               FutureBuilder<List<Map<String, dynamic>>>(

@@ -10,6 +10,17 @@ import '../mise_a_jour.dart';
 import '../signalement.dart';
 import '../theme.dart';
 
+/// Petite ligne d'état au-dessus des boutons de lecture.
+String texteEtat(Lecteur l) {
+  if (!l.moteurPret) {
+    return l.attendVoix ? '${l.etatMoteur} La lecture partira toute seule.' : l.etatMoteur;
+  }
+  if (l.enPreparation) return 'Préparation de la voix…';
+  if (l.arretFinChapitre) return 'Arrêt au prochain titre';
+  final f = l.finMinuterie;
+  return f == null ? '' : 'Arrêt à ${f.hour} h ${f.minute.toString().padLeft(2, '0')}';
+}
+
 class EcranLecture extends StatefulWidget {
   final Donnees donnees;
   final Lecteur lecteur;
@@ -363,6 +374,53 @@ class _EcranLectureState extends State<EcranLecture> {
     _choisir(i, defiler: true);
   }
 
+  /// Reste-t-il un titre plus loin dans le livre ?
+  bool _titreApres() {
+    final c = lecteur.contenu;
+    return c != null && c.roles.indexOf(2, lecteur.index + 1) >= 0;
+  }
+
+  Future<void> _minuterie() async {
+    final choix = await showModalBottomSheet<int>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const ListTile(
+                title: Text('Arrêter la lecture', style: TextStyle(fontWeight: FontWeight.bold))),
+            for (final m in const [10, 15, 30, 45, 60])
+              ListTile(
+                  key: Key('minuterie-$m'),
+                  leading: const Icon(Icons.timer_outlined),
+                  title: Text('Dans $m minutes'),
+                  onTap: () => Navigator.pop(ctx, m)),
+            if (_titreApres())
+              ListTile(
+                key: const Key('minuterie-chapitre'),
+                leading: const Icon(Icons.menu_book),
+                title: const Text('Au prochain titre'),
+                onTap: () => Navigator.pop(ctx, 0)),
+            if (lecteur.minuterieActive)
+              ListTile(
+                  key: const Key('minuterie-annuler'),
+                  leading: const Icon(Icons.close),
+                  title: const Text('Annuler la minuterie'),
+                  onTap: () => Navigator.pop(ctx, -1)),
+          ]),
+        ),
+      ),
+    );
+    if (choix == null) return;
+    if (choix > 0) {
+      lecteur.programmerArret(Duration(minutes: choix));
+    } else if (choix == 0) {
+      lecteur.programmerFinChapitre();
+    } else {
+      lecteur.annulerMinuterie();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -596,16 +654,23 @@ class _EcranLectureState extends State<EcranLecture> {
               color: P.carte,
               padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
-                if (!lecteur.moteurPret || lecteur.enPreparation)
+                if (!lecteur.moteurPret || lecteur.enPreparation || lecteur.minuterieActive)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 4),
                     child: Text(
-                        lecteur.moteurPret ? 'Préparation de la voix…' : lecteur.etatMoteur,
+                        texteEtat(lecteur),
                         style: TextStyle(fontSize: 12, color: P.t54)),
                   ),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
+                    IconButton(
+                      key: const Key('minuterie'),
+                      tooltip: 'Minuterie de sommeil',
+                      onPressed: _minuterie,
+                      icon: Icon(lecteur.minuterieActive ? Icons.bedtime : Icons.bedtime_outlined,
+                          color: lecteur.minuterieActive ? P.cyan : null),
+                    ),
                     IconButton(
                       tooltip: 'Phrase précédente',
                       iconSize: 30,

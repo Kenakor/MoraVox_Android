@@ -13,6 +13,7 @@ import 'package:just_audio_background/just_audio_background.dart';
 
 import 'donnees.dart';
 import 'prononciation.dart' show decouperPourVoix;
+import 'journal.dart';
 import 'tts_engine.dart';
 
 /// Journal du lecteur (visible seulement en mode test/débogage).
@@ -59,7 +60,7 @@ class Lecteur extends ChangeNotifier {
   Future<void> init() async {
     // Temps d'écoute : compté toutes les 10 s tant que la voix joue.
     _compteur = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (_player.playing && _player.processingState == ProcessingState.ready) {
+      if (!_exemple && _player.playing && _player.processingState == ProcessingState.ready) {
         donnees.ajouterEcoute(10);
       }
     });
@@ -99,6 +100,14 @@ class Lecteur extends ChangeNotifier {
       moteurPret = true;
       erreurMoteur = null;
       etatMoteur = 'Voix prête';
+      // « Écouter » touché avant que la voix soit prête : on part maintenant.
+      final attendue = _attendVoix;
+      _attendVoix = null;
+      if (attendue != null && contenu != null) {
+        notifyListeners();
+        lire(attendue);
+        return;
+      }
     } catch (e) {
       if (gen != _generationMoteur) return;
       erreurMoteur = '$e';
@@ -181,11 +190,42 @@ class Lecteur extends ChangeNotifier {
       }
       if (livre?.id != l.id) return; // un autre livre a été choisi entre-temps
     }
-    final lu = await donnees.contenu(l);
+    ContenuLivre lu;
+    try {
+      lu = await _lireContenu(l);
+    } catch (e) {
+      journal('ouverture de « ${l.titre} » impossible : $e');
+      if (livre?.id == l.id) {
+        livre = null; // sinon l'écran resterait bloqué sur ce livre
+        notifyListeners();
+      }
+      rethrow;
+    }
     if (livre?.id != l.id) return; // un autre livre a été ouvert entre-temps
     contenu = lu;
     index = l.position.clamp(0, contenu!.phrases.length - 1);
     notifyListeners();
+  }
+
+  /// Texte du livre ; s'il est absent ou abîmé, il est refait depuis le PDF.
+  Future<ContenuLivre> _lireContenu(Livre l) async {
+    try {
+      final lu = await donnees.contenu(l);
+      if (lu.phrases.isNotEmpty) return lu;
+      throw const FormatException('livre vide');
+    } catch (e) {
+      if (avantOuverture == null) rethrow;
+      journal('texte de « ${l.titre} » illisible ($e) : refait depuis le PDF');
+      l.formatImport = 0;
+      enMiseAJour = true;
+      notifyListeners();
+      try {
+        await avantOuverture!(l);
+      } finally {
+        enMiseAJour = false;
+      }
+      return donnees.contenu(l);
+    }
   }
 
   /// Le livre ouvert est réanalysé : la lecture est bloquée (écran « mise à
@@ -237,7 +277,14 @@ class Lecteur extends ChangeNotifier {
 
   /// Lit à partir de la phrase [depuis].
   Future<void> lire(int depuis) async {
-    if (contenu == null || !moteurPret) return;
+    if (contenu == null) return;
+    if (!moteurPret) {
+      if (erreurMoteur != null) return;
+      index = depuis.clamp(0, nbPhrases - 1);
+      _attendVoix = index;
+      notifyListeners();
+      return;
+    }
     final s = ++_session;
     final cible = depuis.clamp(0, nbPhrases - 1);
     _demandeLecture = DateTime.now();
@@ -262,6 +309,55 @@ class Lecteur extends ChangeNotifier {
     index = cible;
     _pompeSession = null;
     _pomper(s);
+  }
+
+  /// Phrase à lire dès que la voix sera chargée.
+  int? _attendVoix;
+  bool get attendVoix => _attendVoix != null;
+
+  // ── Minuterie de sommeil ──
+  Timer? _minuterie;
+  DateTime? finMinuterie;
+  bool arretFinChapitre = false;
+  bool get minuterieActive => finMinuterie != null || arretFinChapitre;
+
+  /// Met la lecture en pause après [d].
+  void programmerArret(Duration d) {
+    annulerMinuterie();
+    finMinuterie = DateTime.now().add(d);
+    _minuterie = Timer(d, _finMinuterie);
+    notifyListeners();
+  }
+
+  /// Met la lecture en pause au prochain titre de chapitre.
+  void programmerFinChapitre() {
+    annulerMinuterie();
+    arretFinChapitre = true;
+    notifyListeners();
+  }
+
+  void annulerMinuterie() {
+    _minuterie?.cancel();
+    _minuterie = null;
+    finMinuterie = null;
+    arretFinChapitre = false;
+    notifyListeners();
+  }
+
+  void _finMinuterie() {
+    _attendVoix = null;
+    if (enLecture) pause(); // la phrase coupée sera relue depuis son début
+    annulerMinuterie();
+  }
+
+  /// Vrai si passer de la phrase [avant] à [apres] change de chapitre.
+  static bool changeDeChapitre(ContenuLivre c, int avant, int apres) {
+    if (apres <= avant || apres >= c.roles.length || c.roles[apres] != 2) return false;
+    // Un titre sur deux lignes (« CHAPITRE I » puis son nom) ne compte qu'une fois.
+    for (var k = avant; k < apres; k++) {
+      if (c.roles[k] < 2) return true;
+    }
+    return false;
   }
 
   /// Phrases réellement envoyées au lecteur audio (pour les tests).
@@ -293,13 +389,16 @@ class Lecteur extends ChangeNotifier {
   }
 
   void placer(int i) {
-    index = i;
-    if (livre != null) donnees.memoriserPosition(livre!, i, forcer: true);
+    if (nbPhrases == 0) return;
+    index = i.clamp(0, nbPhrases - 1);
+    if (_attendVoix != null) _attendVoix = index;
+    if (livre != null) donnees.memoriserPosition(livre!, index, forcer: true);
     notifyListeners();
   }
 
   Future<void> arreter() async {
     _session++;
+    _attendVoix = null;
     enLecture = false;
     enPreparation = false;
     await _player.stop();
@@ -410,7 +509,12 @@ class Lecteur extends ChangeNotifier {
     if (_exemple) return;
     _log('élément courant $i -> phrase ${i != null && i < _indices.length ? _indices[i] : '-'} (enLecture $enLecture)');
     if (i == null || i >= _indices.length || !enLecture) return;
+    final avant = index;
     index = _indices[i];
+    if (arretFinChapitre && changeDeChapitre(contenu!, avant, index)) {
+      _finMinuterie();
+      return;
+    }
     if (_player.playing) enPreparation = false;
     if (_demandeLecture != null && _player.playing) {
       delaiPremierSon = DateTime.now().difference(_demandeLecture!);
@@ -534,6 +638,7 @@ class Lecteur extends ChangeNotifier {
   @override
   void dispose() {
     _compteur?.cancel();
+    _minuterie?.cancel();
     _player.dispose();
     moteur.fermer();
     super.dispose();

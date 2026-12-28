@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../donnees.dart';
 import '../lecteur.dart';
+import '../sauvegarde.dart';
 import '../theme.dart';
+import 'commun.dart';
 
 const _icones = {
   TypeNote.citation: Icons.format_quote,
@@ -36,7 +38,7 @@ class _EcranCarnetState extends State<EcranCarnet> {
           content: Text("Le livre de cette note n'est plus dans la bibliothèque.")));
       return;
     }
-    await widget.lecteur.ouvrirLivre(livre);
+    if (!await ouvrirOuExpliquer(context, widget.lecteur, livre)) return;
     if (widget.lecteur.enLecture) {
       widget.lecteur.lire(n.phrase!);
     } else {
@@ -116,12 +118,13 @@ class _EcranCarnetState extends State<EcranCarnet> {
       case 'modifier':
         _editer(note: n);
       case 'supprimer':
+        final place = widget.donnees.carnet.indexOf(n);
         await widget.donnees.supprimerNote(n);
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: const Text('Note supprimée'),
           action: SnackBarAction(
-              label: 'Annuler', onPressed: () => widget.donnees.ajouterNote(n)),
+              label: 'Annuler', onPressed: () => widget.donnees.ajouterNote(n, place: place)),
         ));
     }
   }
@@ -137,6 +140,15 @@ class _EcranCarnetState extends State<EcranCarnet> {
         return Scaffold(
           appBar: AppBar(
             title: const Text('Carnet'),
+            actions: [
+              if (notes.isNotEmpty)
+                IconButton(
+                  key: const Key('exporter-carnet'),
+                  tooltip: 'Exporter ces notes',
+                  icon: const Icon(Icons.ios_share),
+                  onPressed: () => partagerCarnet(notes),
+                ),
+            ],
             bottom: PreferredSize(
               preferredSize: const Size.fromHeight(48),
               child: SingleChildScrollView(

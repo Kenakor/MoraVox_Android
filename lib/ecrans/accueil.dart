@@ -29,8 +29,8 @@ class EcranAccueil extends StatelessWidget {
   const EcranAccueil(
       {super.key, required this.donnees, required this.lecteur, required this.aller});
 
-  Future<void> _ecouter(Livre l) async {
-    await lecteur.ouvrirLivre(l);
+  Future<void> _ecouter(BuildContext context, Livre l) async {
+    if (!await ouvrirOuExpliquer(context, lecteur, l)) return;
     aller(2);
     lecteur.lire(lecteur.index);
   }
@@ -129,8 +129,7 @@ class EcranAccueil extends StatelessWidget {
   Widget _serie(BuildContext context) {
     final serie = donnees.serie;
     final maintenant = DateTime.now();
-    final lundi = DateTime(maintenant.year, maintenant.month, maintenant.day)
-        .subtract(Duration(days: maintenant.weekday - 1));
+    final lundi = DateTime(maintenant.year, maintenant.month, maintenant.day - (maintenant.weekday - 1));
     final aujourdhui = donnees.ecoute[Donnees.jour(maintenant)] ?? 0;
     return Carte(
       icone: Icons.local_fire_department,
@@ -173,7 +172,7 @@ class EcranAccueil extends StatelessWidget {
               child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
                 Row(mainAxisSize: MainAxisSize.min, children: [
                   for (var k = 0; k < 7; k++)
-                    _point(lundi.add(Duration(days: k)), k, maintenant),
+                    _point(DateTime(lundi.year, lundi.month, lundi.day + k), k, maintenant),
                 ]),
                 const SizedBox(height: 8),
                 Text('Record : ${donnees.record} jour${donnees.record > 1 ? 's' : ''}',
@@ -219,7 +218,7 @@ class EcranAccueil extends StatelessWidget {
 
   Widget _enCours(BuildContext context) {
     final enCours = donnees.livres
-        .where((l) => l.termineLe == null)
+        .where((l) => l.enCours)
         .toList()
       ..sort((a, b) => (b.derniereLecture ?? b.ajoute).compareTo(a.derniereLecture ?? a.ajoute));
     return Carte(
@@ -253,14 +252,14 @@ class EcranAccueil extends StatelessWidget {
                 itemCount: enCours.length.clamp(0, 10),
                 itemBuilder: (ctx, i) => Padding(
                   padding: EdgeInsets.only(right: enCours.length == 1 ? 0 : 10),
-                  child: _carteLivre(enCours[i]),
+                  child: _carteLivre(ctx, enCours[i]),
                 ),
               ),
             ),
     );
   }
 
-  Widget _carteLivre(Livre l) {
+  Widget _carteLivre(BuildContext context, Livre l) {
     final pct = (l.progression * 100).round();
     final actif = lecteur.livre?.id == l.id && lecteur.enLecture;
     return Container(
@@ -291,7 +290,7 @@ class EcranAccueil extends StatelessWidget {
             Align(
               alignment: Alignment.bottomRight,
               child: IconButton.filled(
-                onPressed: () => actif ? lecteur.pause() : _ecouter(l),
+                onPressed: () => actif ? lecteur.pause() : _ecouter(context, l),
                 icon: Icon(actif ? Icons.pause : Icons.play_arrow),
               ),
             ),
