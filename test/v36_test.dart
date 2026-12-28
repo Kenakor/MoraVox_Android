@@ -11,6 +11,7 @@ import 'package:moravox/import_pdf.dart';
 import 'package:moravox/lecteur.dart';
 import 'package:moravox/sauvegarde.dart';
 import 'package:moravox/theme.dart';
+import 'package:moravox/verif/verif_publication.dart' show passageVersTitre;
 
 import 'choisir_passage_test.dart' show ouvrir, livreDeTest;
 
@@ -168,6 +169,12 @@ void main() {
     expect(Lecteur.changeDeChapitre(c, 0, 1), isFalse); // titre sur deux lignes
     expect(Lecteur.changeDeChapitre(c, 3, 4), isTrue);
     expect(Lecteur.changeDeChapitre(c, 4, 5), isFalse);
+  });
+
+  test('changement de chapitre par-dessus une note de bas de page', () {
+    final c = ContenuLivre(List.filled(6, 'x'), List.filled(6, 1), [3, 2, 0, 1, 5, 2]);
+    expect(passageVersTitre(c), (3, 5));
+    expect(Lecteur.changeDeChapitre(c, 3, 5), isTrue);
   });
 
   testWidgets('minuterie : réglée, affichée, annulée', (t) async {

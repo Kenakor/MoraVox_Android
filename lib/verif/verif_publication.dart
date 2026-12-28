@@ -40,6 +40,19 @@ Future<void> _attendre(bool Function() ok, String quoi, {int secondes = 120}) as
   }
 }
 
+/// Première phrase lue suivie (notes non lues à part) d'un titre.
+(int, int) passageVersTitre(ContenuLivre c) {
+  for (var i = 0; i < c.phrases.length; i++) {
+    if (c.roles[i] >= 2) continue;
+    var k = i + 1;
+    while (k < c.phrases.length && c.roles[k] >= 3) {
+      k++;
+    }
+    if (k < c.phrases.length && c.roles[k] == 2) return (i, k);
+  }
+  throw 'aucun titre après du texte';
+}
+
 Future<void> verifierPublication(String versionAttendue, Donnees donnees, Lecteur lecteur) async {
   var etape = 'départ';
   try {
@@ -120,9 +133,10 @@ Future<void> verifierPublication(String versionAttendue, Donnees donnees, Lecteu
     lecteur.programmerArret(const Duration(seconds: 3));
     await _attendre(() => !lecteur.enLecture && !lecteur.minuterieActive, 'arrêt par la minuterie', secondes: 20);
     _dire('Minuterie : la lecture s\'arrête toute seule');
-    final finChapitre = List.generate(c.phrases.length, (i) => i)
-        .firstWhere((i) => i > 2 && c.roles[i] == 2 && c.roles[i - 1] < 2);
-    lecteur.lire(finChapitre - 1);
+    // Un titre, et la dernière phrase lue avant lui (une note de bas de page,
+    // jamais lue, peut les séparer).
+    final (avantTitre, finChapitre) = passageVersTitre(c);
+    lecteur.lire(avantTitre);
     lecteur.programmerFinChapitre();
     await _attendre(() => !lecteur.enLecture && lecteur.index == finChapitre, 'arrêt au titre suivant', secondes: 60);
     _dire('Minuterie : arrêt au titre suivant');
